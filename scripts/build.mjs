@@ -16,5 +16,5 @@ if (process.argv.includes('--scratch')) {
   const swap = (text, from, to) => { if (!text.includes(from)) throw Error(`no "${from}" in the page`); return text.replace(from, to); };
   let scratch = swap(page, /const NAME = '[^']+/.exec(page)[0], `${/const NAME = '[^']+/.exec(page)[0]}-scratch`);
   scratch = swap(scratch, 'build();\nif (typeof', read('testlib/hooks.js') + 'build();\nif (typeof');
-  fs.writeFileSync(new URL('scratch.html', root), scratch.replace(/(^|; |  )buildGlow\((?=[\d.])/gm, "$1if (!location.hash.includes('flat')) buildGlow("));
+  fs.writeFileSync(new URL('scratch.html', root), scratch.replace(/(^|; |  )buildGlow\((?=[\d.)])/gm, "$1if (!location.hash.includes('flat')) buildGlow("));
 }

@@ -12,9 +12,9 @@ trap 'p close >/dev/null 2>&1 || true; rm -rf "$work" scratch.html' EXIT
 p open "$page" >/dev/null; p resize 480 320 >/dev/null
 status=0
 for script in test-browser/*.js; do
-  result=$(p eval "$(cat "$script")" | sed -n 2p | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const r=JSON.parse(JSON.parse(s));console.log(r.ok?"ok  ":"FAIL",JSON.stringify(r))}catch{console.log("FAIL no answer:",s)}})')
+  result=$(p eval "$(cat "$script")" | sed -n 2p | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const r=JSON.parse(JSON.parse(s));console.log(r.ok?"ok  ":"FAIL",JSON.stringify(r))}catch{console.log("FAIL no answer:",s)}})') || true
   echo "$(basename "$script" .js): $result"
-  [[ $result == ok* ]] || status=1
+  [[ $result == ok* ]] || { p console error; status=1; }
   p reload >/dev/null
 done
 p console error | grep -q 'Errors: 0' || { p console error; status=1; }
