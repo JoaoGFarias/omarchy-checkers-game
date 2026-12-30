@@ -1,0 +1,659 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Checkers</title>
+<meta name="description" content="Classic checkers against the computer or a friend">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--background); color: var(--foreground); font-family: ui-monospace, "JetBrainsMono Nerd Font", monospace; }
+  canvas { display: block; }
+  #hud { position: fixed; inset: 16px 20px auto 20px; display: flex; justify-content: space-between; font-size: 20px; pointer-events: none; }
+  .screen { position: fixed; inset: 0; display: none; place-items: center; text-align: center; pointer-events: none; background: color-mix(in srgb, var(--background) 45%, transparent); }
+  .screen.show { display: grid; }
+  .screen > div { padding: 28px 44px; border-radius: 14px; background: color-mix(in srgb, var(--background) 88%, transparent); border: 1px solid color-mix(in srgb, var(--foreground) 14%, transparent); }
+  .screen button, .screen [data-click] { pointer-events: auto; }
+  .screen h1 { margin: 0 0 16px; font-size: 64px; letter-spacing: 4px; color: var(--accent); }
+  .screen p { margin: 8px 0; font-size: 18px; }
+  .key { color: var(--accent); }
+  .dim { color: color-mix(in srgb, var(--foreground) 55%, var(--background)); }
+  #score, #hud > .dim { display: none; }
+  #hud { align-items: center; justify-content: flex-start; gap: 12px; font-size: 18px; } #foe { margin-left: auto; }
+  #hud > span, #tip { padding: 5px 12px; border-radius: 8px; background: color-mix(in srgb, var(--background) 86%, transparent); }
+  #turn { font-weight: 700; } #turn::before { content: ''; display: inline-block; width: 13px; height: 13px; margin-right: 9px; border-radius: 50%; border: 1px solid var(--foreground); background: var(--side); } #turn[data-side=""]::before { display: none; }
+  #hud, #panel, #herald { visibility: hidden; } .playing #hud, .playing #panel, .playing #herald { visibility: visible; }
+  #panel { position: fixed; inset: auto 20px 14px 20px; display: flex; align-items: center; gap: 10px; font-size: 16px; pointer-events: none; } #tip { margin-right: auto; } #tip:empty { visibility: hidden; } #panel button { pointer-events: auto; }
+  #herald { position: fixed; left: 50%; top: 70px; transform: translate(-50%, -12px); padding: 9px 26px; border-radius: 10px; font-size: 24px; font-weight: 700; opacity: 0; transition: opacity .2s, transform .2s; pointer-events: none; background: color-mix(in srgb, var(--background) 92%, transparent); border: 2px solid var(--accent); } #herald.show { opacity: 1; transform: translate(-50%, 0); }
+  button { font: inherit; font-size: 17px; padding: 9px 16px; border-radius: 10px; cursor: pointer; color: var(--foreground); background: color-mix(in srgb, var(--foreground) 10%, var(--background)); border: 1px solid color-mix(in srgb, var(--foreground) 30%, transparent); } button:disabled { opacity: .45; cursor: default; } button b { color: var(--accent); }
+  .row { display: flex; gap: 10px; justify-content: center; margin: 13px 0; } .row .on { border-color: var(--accent); outline: 2px solid var(--accent); }
+  [hidden] { display: none !important; }
+  .rule { max-width: 720px; margin-inline: auto !important; }
+  #help table { margin: 12px auto; border-spacing: 20px 6px; font-size: 18px; text-align: left; }
+</style>
+<!-- three.js 0.180 and its bloom passes, as one global THREE. Game Vibes keeps
+     three.min.js beside the games, since a page opened from a file can load a
+     script next to it but not a module. -->
+<script src="../three.min.js"></script>
+</head>
+<body>
+<div id="hud"><span id="turn"></span><span id="count"></span><span id="foe"></span><span id="score">0</span><span class="dim">BEST <span id="best">—</span></span></div>
+
+<div id="herald"></div>
+<div id="panel"><span id="tip"></span><button id="hint">Hint <b>H</b></button><button id="undo">Undo <b>U</b></button></div>
+
+<div id="title" class="screen show"><div>
+  <h1>CHECKERS</h1>
+  <p>Jump every enemy piece, or leave them with no move.</p>
+  <div class="row" id="who"></div>
+  <div class="row" id="levels"></div>
+  <div class="row" id="sides"></div>
+  <p id="tally" class="dim"></p>
+  <p id="begin">Press <span class="key">Space</span> to begin</p>
+  <p id="resume" hidden><span class="key">Space</span> continues your saved game · <span class="key">N</span> starts a new one as chosen above</p>
+  <p class="dim"><span class="key">← →</span> level · <span class="key">C</span> colour · <span class="key">?</span> controls and rules</p>
+</div></div>
+
+<div id="paused" class="screen"><div>
+  <h1>PAUSED</h1>
+  <p>Press <span class="key">Esc</span> to resume</p>
+  <p>Press <span class="key">R</span> or <button id="yield" data-click>Resign</button> to give up this game</p>
+  <p class="leave">Press <span class="key">Q</span> to go back to Game Vibes</p>
+</div></div>
+
+<div id="over" class="screen"><div>
+  <h1 id="over-title">GAME OVER</h1>
+  <p id="over-detail"></p>
+  <p id="over-best" class="key"></p>
+  <p>Press <span class="key">Space</span> to play again</p>
+</div></div>
+
+<div id="help" class="screen"><div>
+  <h1>CONTROLS</h1>
+  <table>
+    <tr><td class="key">Arrows / WASD</td><td>Move the cursor</td></tr>
+    <tr><td class="key">Space / Enter</td><td>Pick a piece, then where it lands</td></tr>
+    <tr><td class="key">Mouse</td><td>Click a piece, then where it lands</td></tr>
+    <tr><td class="key">U</td><td>Take back your last move</td></tr>
+    <tr><td class="key">H</td><td>Suggest a move</td></tr>
+    <tr><td class="key">X</td><td>Put the piece back</td></tr>
+    <tr><td class="key">Esc / P</td><td>Pause, resume, back to all games</td></tr>
+    <tr><td class="key">M</td><td>Sound on or off</td></tr>
+  </table>
+  <p class="rule">Men move diagonally forward. Reach the far row and a man becomes a king, which moves both ways.</p>
+  <p class="rule">If you can jump, you must, and a piece keeps jumping while it can.</p>
+  <p class="dim">Press any key to close</p>
+</div></div>
+
+<script type="module">
+
+// =============================================================================
+// SETTINGS — change these.
+// NAME namespaces saved data. PALETTE is the desktop's theme, which Game Vibes hands the game
+// as it opens; the colours written here only stand in without one, so leave them and take
+// every colour in the game from PALETTE.
+// =============================================================================
+const NAME = 'checkers';
+const PALETTE = themed({
+  mode: 'dark',
+  background: '#1a1b26', foreground: '#a9b1d6', accent: '#7aa2f7', muted: '#414868',
+  red: '#f7768e', green: '#9ece6a', yellow: '#e0af68', blue: '#7aa2f7', magenta: '#ad8ee6', cyan: '#449dab', orange: '#eb927b',
+});
+const BEST_IS = 'higher';                 // 'lower' for times and move counts: then only a won round can set it
+const formatScore = value => Math.floor(value).toLocaleString();
+const KEY_REPEAT = true;                  // true: a held move key repeats, for cursors on boards and cards
+
+// =============================================================================
+// THE FRAME, PART ONE: what the game builds on. Keep it; change only ACTIONS, the camera,
+// the lights and the fog. The game may use: renderer, scene, camera, sun, fitCamera, saved,
+// FIXED_SEED, random, isHeld, wasPressed, pointer, wasClicked, pick, pickPlane, sound, noise,
+// score, best, state, shake, $. Names starting with _ are the frame's alone.
+// =============================================================================
+
+// omarchy-games-vibes-launch opens the game as index.html#palette=<the current theme as JSON>, and
+// `omarchy agent look page --theme` does the same for another theme. #seed=1 replays the same round.
+function launchParam(name) {
+  return new URLSearchParams(location.hash.slice(1)).get(name);
+}
+
+function themed(fallback) {
+  let current = {};
+  try { current = JSON.parse(launchParam('palette') ?? '{}'); } catch {}
+  const palette = { ...fallback };
+  for (const key of Object.keys(fallback)) {
+    const value = current[key];
+    if (key === 'mode' ? value === 'light' || value === 'dark' : /^#[0-9a-f]{6}$/i.test(value ?? '')) palette[key] = value;
+  }
+  return palette;
+}
+
+for (const [key, value] of Object.entries(PALETTE)) document.documentElement.style.setProperty(`--${key}`, value);
+
+// Saved data. Storage can fail or hold junk; the game must still run.
+const saved = {
+  get(key, fallback) { try { const v = JSON.parse(localStorage.getItem(`omarchy-game:${NAME}:${key}`)); return v ?? fallback; } catch { return fallback; } },
+  set(key, value) { try { localStorage.setItem(`omarchy-game:${NAME}:${key}`, JSON.stringify(value)); } catch {} },
+  remove(key) { try { localStorage.removeItem(`omarchy-game:${NAME}:${key}`); } catch {} },
+};
+
+// Seeded randomness, so #seed=1 plays the same round on every run.
+const FIXED_SEED = launchParam('seed') !== null;
+let _seed = Number(launchParam('seed') ?? Date.now()) >>> 0;
+function random() {
+  _seed = (_seed + 0x6d2b79f5) >>> 0;
+  let t = Math.imul(_seed ^ (_seed >>> 15), _seed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+// Without WebGL nothing can draw, so say so in the window rather than show a title screen that never starts.
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: true });
+} catch (error) {
+  for (const screen of document.querySelectorAll('.screen, #hud')) screen.remove();
+  document.body.insertAdjacentHTML('beforeend', '<div class="screen show"><div><h1>NO 3D</h1><p>This game needs WebGL, and the browser could not start it on this computer.</p><p class="dim"></p></div></div>');
+  document.querySelector('.screen .dim').textContent = error.message;
+  addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.code === 'Escape' || event.key.toLowerCase() === 'q') history.back();
+  });
+  throw error;
+}
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(PALETTE.background);
+scene.fog = new THREE.Fog(PALETTE.background, 30, 70);
+
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 200);
+
+// Lit this way, a MeshStandardMaterial shows close to its PALETTE colour in dark and light themes alike.
+const _light = PALETTE.mode === 'light';
+scene.add(new THREE.HemisphereLight('#ffffff', PALETTE.background, _light ? 0.7 : 0.9));
+const sun = new THREE.DirectionalLight('#ffffff', _light ? 1.2 : 1.5);
+sun.position.set(6, 15, 8);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+Object.assign(sun.shadow.camera, { left: -20, right: 20, top: 20, bottom: -20, near: 1, far: 50 });
+scene.add(sun);
+
+// Aim the camera down at a width × depth area around target, tilted from the horizontal, and back it
+// off until all four corners of the area are inside the window with a margin. Call it from resized().
+function fitCamera(width, depth, { tilt = 0.9, target = [0, 0, 0], margin = 0.9 } = {}) {
+  const corners = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, z]) => new THREE.Vector3(target[0] + x * width / 2, target[1], target[2] + z * depth / 2));
+  const place = distance => {
+    camera.position.set(target[0], target[1] + distance * Math.sin(tilt), target[2] + distance * Math.cos(tilt));
+    camera.lookAt(...target);
+    camera.updateMatrixWorld();
+  };
+  const fits = () => corners.every(corner => {
+    if (corner.clone().applyMatrix4(camera.matrixWorldInverse).z >= 0) return false;   // behind the camera
+    const p = corner.clone().project(camera);
+    return Math.abs(p.x) <= margin && Math.abs(p.y) <= margin;
+  });
+  let near = 0.5, far = 1000;
+  for (let i = 0; i < 40; i++) {
+    const distance = (near + far) / 2;
+    place(distance);
+    if (fits()) far = distance; else near = distance;
+  }
+  place(far);
+}
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  if (typeof resized === 'function') resized();
+});
+
+// Keys. isHeld() is what is down now. wasPressed() is what went down since it was last asked: once per
+// frame for the screens, and once per simulation step inside update(), so a press is never lost or doubled.
+const ACTIONS = {
+  left: ['ArrowLeft', 'a'], right: ['ArrowRight', 'd'], up: ['ArrowUp', 'w'], down: ['ArrowDown', 's'],
+  action: ['Space', 'Enter'], pause: ['Escape', 'p'], leave: ['q'], mute: ['m'], help: ['/', '?'],
+  hint: ['h'], undo: ['u'], cancel: ['x', 'Backspace'],
+};
+const keyBinding = event => {
+  const key = event.key.toLowerCase();
+  return /^[a-z/?]$/.test(key) ? key : event.code;
+};
+const _held = new Map(), _pressed = new Set(), _stepPressed = new Set();
+let _inStep = false;
+const isHeld = action => [..._held.values()].some(key => ACTIONS[action].includes(key));
+const wasPressed = action => ACTIONS[action].some(key => (_inStep ? _stepPressed : _pressed).has(key));
+addEventListener('keydown', event => {
+  const key = (event.repeat && _held.get(event.code)) || keyBinding(event);
+  if (Object.values(ACTIONS).flat().includes(key)) event.preventDefault();
+  const moving = ['left', 'right', 'up', 'down'].some(action => ACTIONS[action].includes(key));
+  if (!event.repeat || (KEY_REPEAT && moving)) { _pressed.add(key); _stepPressed.add(key); }
+  _held.set(event.code, key);
+  _unlockSound();
+});
+addEventListener('keyup', event => _held.delete(event.code));
+addEventListener('blur', () => _held.clear());
+
+// The mouse, for games that want it. pointer.x/y run -1..1 across the window; wasClicked(button) works
+// like wasPressed (0 left, 1 middle, 2 right); pick(objects) is the nearest hit under the pointer, or null.
+const pointer = new THREE.Vector2(), _clicks = new Set(), _stepClicks = new Set(), _raycaster = new THREE.Raycaster();
+const wasClicked = (button = 0) => (_inStep ? _stepClicks : _clicks).has(button);
+renderer.domElement.addEventListener('pointermove', event => pointer.set(event.clientX / innerWidth * 2 - 1, -(event.clientY / innerHeight) * 2 + 1));
+renderer.domElement.addEventListener('pointerdown', event => { _clicks.add(event.button); _stepClicks.add(event.button); _unlockSound(); });
+renderer.domElement.addEventListener('contextmenu', event => event.preventDefault());
+document.addEventListener('mousedown', event => { if (event.target.closest('button')) event.preventDefault(); });  // a clicked button must not keep focus for Space
+function pick(objects) {
+  _raycaster.setFromCamera(pointer, camera);
+  return _raycaster.intersectObjects(objects, true)[0] ?? null;
+}
+function pickPlane(y = 0) {
+  _raycaster.setFromCamera(pointer, camera);
+  return _raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), new THREE.Vector3());
+}
+
+// Sound, synthesized so the game stays one file. Browsers allow it only after a key press or click.
+let _audio = null, _muted = saved.get('muted', false);
+function _unlockSound() {
+  try { _audio ??= new AudioContext(); _audio.resume(); } catch {}
+}
+function sound(freq = 440, seconds = 0.1, type = 'square', slideTo = freq, volume = 0.15) {
+  if (_muted || _audio?.state !== 'running') return;
+  const t = _audio.currentTime, osc = _audio.createOscillator(), gain = _audio.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t);
+  osc.frequency.exponentialRampToValueAtTime(Math.max(1, slideTo), t + seconds);
+  gain.gain.setValueAtTime(volume, t);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
+  osc.connect(gain).connect(_audio.destination);
+  osc.start(t);
+  osc.stop(t + seconds);
+}
+// Noise for knocks, thuds, explosions and mechanical clicks: lower `tone` sounds duller.
+function noise(seconds = 0.15, volume = 0.2, tone = 2000) {
+  if (_muted || _audio?.state !== 'running') return;
+  const t = _audio.currentTime, buffer = _audio.createBuffer(1, Math.ceil(_audio.sampleRate * seconds), _audio.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  const source = _audio.createBufferSource(), filter = _audio.createBiquadFilter(), gain = _audio.createGain();
+  source.buffer = buffer;
+  filter.type = 'lowpass';
+  filter.frequency.value = tone;
+  gain.gain.setValueAtTime(volume, t);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
+  source.connect(filter).connect(gain).connect(_audio.destination);
+  source.start(t);
+}
+
+const $ = id => document.getElementById(id);
+let state = 'title', score = 0, best = saved.get('best', null), shake = 0;
+let _helpFrom = 'title';
+
+// ---- Rules and the computer player ---------------------------------------------------------------
+// Everything in here is self-contained, so the same code runs on the page and in the thinker's own thread.
+// A board is 64 numbers: 1 a man, 2 a king, negative for the other side. Side 1 starts at the bottom and moves first.
+function checkersCore() {
+  const UP = [[-1, -1], [-1, 1]], DOWN = [[1, -1], [1, 1]], ALL = [...UP, ...DOWN];
+  const start = () => ({ side: 1, b: Array.from({ length: 64 }, (_, i) => { const r = i >> 3, c = i & 7; return (r + c) % 2 === 0 ? 0 : r < 3 ? -1 : r > 4 ? 1 : 0; }) });
+  const ways = piece => Math.abs(piece) === 2 ? ALL : piece > 0 ? UP : DOWN;
+  // Every legal move: { from, path: squares landed on, caps: squares jumped }. If anything can jump, something must.
+  function moves({ b, side }) {
+    const jumps = [], steps = [];
+    for (let i = 0; i < 64; i++) {
+      const piece = b[i]; if (piece * side <= 0) continue; const r = i >> 3, c = i & 7;
+      const hop = (r, c, path, caps) => {
+        let more = false;
+        for (const [dr, dc] of ways(piece)) {
+          const mr = r + dr, mc = c + dc, tr = r + 2 * dr, tc = c + 2 * dc; if (tr < 0 || tc < 0 || tr > 7 || tc > 7) continue;
+          const mid = mr * 8 + mc, to = tr * 8 + tc; if (b[mid] * side >= 0 || caps.includes(mid) || (b[to] && to !== i)) continue;
+          more = true; const crowned = Math.abs(piece) === 1 && tr === (side > 0 ? 0 : 7);
+          if (crowned) jumps.push({ from: i, path: [...path, to], caps: [...caps, mid] }); else hop(tr, tc, [...path, to], [...caps, mid]);
+        }
+        if (!more && caps.length) jumps.push({ from: i, path, caps });
+      };
+      hop(r, c, [], []);
+      if (!jumps.length) for (const [dr, dc] of ways(piece)) { const tr = r + dr, tc = c + dc; if (tr >= 0 && tc >= 0 && tr < 8 && tc < 8 && !b[tr * 8 + tc]) steps.push({ from: i, path: [tr * 8 + tc], caps: [] }); }
+    }
+    return jumps.length ? jumps : steps;
+  }
+  function play({ b, side }, m) {
+    const n = b.slice(), to = m.path[m.path.length - 1]; let piece = n[m.from]; n[m.from] = 0; for (const c of m.caps) n[c] = 0;
+    if (Math.abs(piece) === 1 && to >> 3 === (side > 0 ? 0 : 7)) piece *= 2; n[to] = piece; return { b: n, side: -side };
+  }
+  const key = p => p.b.join('') + p.side;
+  function worth({ b, side }) {
+    let sum = 0, mine = 0, theirs = 0;
+    for (let i = 0; i < 64; i++) {
+      const p = b[i]; if (!p) continue; const s = p > 0 ? 1 : -1, r = i >> 3, c = i & 7, king = p * s === 2, along = s > 0 ? 7 - r : r;
+      let v = king ? 160 : 100 + along * 3 + (along === 0 ? 9 : 0); if (c > 1 && c < 6 && r > 1 && r < 6) v += king ? 8 : 4; if (king && (r === 0 || r === 7) && (c === 0 || c === 7)) v -= 8;
+      sum += s * v; if (s === side) mine++; else theirs++;
+    }
+    const lead = sum * side; return lead + Math.sign(lead) * Math.max(0, 14 - mine - theirs) * Math.min(4, Math.abs(lead) / 60);   // ahead: trade down
+  }
+  const LEVELS = [{ depth: 2, ms: 300, noise: 45 }, { depth: 5, ms: 700, noise: 8 }, { depth: 40, ms: 1600, noise: 1 }];
+  function think(p, level, seen = [], seed = 1) {
+    const { depth, ms, noise } = LEVELS[level], end = Date.now() + ms, past = new Map(); for (const k of seen) past.set(k, (past.get(k) ?? 0) + 1);
+    let s = seed >>> 0, count = 0; const random = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
+    const late = {};
+    function search(p, d, a, z, ply) {
+      if ((++count & 255) === 0 && Date.now() > end) throw late;
+      const list = moves(p); if (!list.length) return -10000 + ply; if (d <= 0 && !list[0].caps.length) return worth(p); if (ply > 40) return worth(p);
+      if (list[0].caps.length) list.sort((x, y) => y.caps.length - x.caps.length);
+      for (const m of list) { const v = -search(play(p, m), d - 1, -z, -a, ply + 1); if (v >= z) return v; if (v > a) a = v; }
+      return a;
+    }
+    let root = moves(p).map(m => ({ m, v: 0, bias: (random() - 0.5) * 2 * noise })), best = root[0], reached = 0; if (root.length < 2) return { move: best?.m ?? null, depth: 0, score: 0 };
+    try {
+      for (let d = 1; d <= depth; d++) {
+        let a = -Infinity, top = null; const next = [];
+        for (const e of root) { const n = play(p, e.m), v = ((past.get(key(n)) ?? 0) > 0 ? -search(n, d - 1, -Infinity, Infinity, 1) * 0.2 : -search(n, d - 1, -Infinity, -(a - 2 * noise), 1)) + e.bias; next.push({ ...e, v }); if (v > a) { a = v; top = e; } }
+        root = next.sort((x, y) => y.v - x.v); best = root[0]; reached = d; if (Math.abs(a) > 9000) break;
+      }
+    } catch (error) { if (error !== late) throw error; }
+    return { move: best.m, depth: reached, score: Math.round(best.v), count };
+  }
+  return { start, moves, play, key, think, worth };
+}
+
+
+// ---- Glow, music and slow motion -----------------------------------------------------------------
+let composer = null, slow = 0;
+function buildGlow(strength = 0.42, threshold = 0.72) {      // dark themes only: in a light one bloom washes everything out
+  if (!DARK) return;
+  composer = new THREE.EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 4 }));
+  const bloom = new THREE.UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), strength, 0.5, threshold), size = bloom.setSize.bind(bloom); bloom.setSize = (w, h) => size(w / 2, h / 2);   // soft anyway, so half the size
+  composer.addPass(new THREE.RenderPass(scene, camera)); composer.addPass(bloom); composer.addPass(new THREE.OutputPass());
+}
+function fitPixels() {                       // a big window on a dense screen draws at a little less than full density
+  const ratio = Math.min(devicePixelRatio, 2, Math.max(0.75, Math.sqrt(4.2e6 / (innerWidth * innerHeight)))); renderer.setPixelRatio(ratio); composer?.setPixelRatio(ratio); composer?.setSize(innerWidth, innerHeight);
+}
+const shadows = moving => { renderer.shadowMap.autoUpdate = false; if (moving) renderer.shadowMap.needsUpdate = true; };
+// A quiet score made as it plays: a drone, a plucked harp wandering a mode, a drum when things are tense.
+const score_ = { bus: null, next: 0, beat: 0, at: 4 };
+function pluck(t, freq, length, volume, type = 'triangle') { const o = _audio.createOscillator(), v = _audio.createGain(); o.type = type; o.frequency.value = freq; v.gain.setValueAtTime(0, t); v.gain.linearRampToValueAtTime(volume, t + 0.012); if (type === 'sine') v.gain.linearRampToValueAtTime(0, t + length); else v.gain.exponentialRampToValueAtTime(0.0001, t + length); o.connect(v).connect(score_.bus); o.start(t); o.stop(t + length); }
+function music(root, mode, tense, on) {
+  if (!_audio || _audio.state !== 'running') return;
+  if (!score_.bus) { const bus = score_.bus = _audio.createGain(), echo = _audio.createDelay(1), back = _audio.createGain(); echo.delayTime.value = 0.42; back.gain.value = 0.34; bus.gain.value = 0; bus.connect(_audio.destination); bus.connect(echo); echo.connect(back).connect(echo); back.connect(_audio.destination); }
+  const loud = _muted || !on ? 0 : 1; if (loud !== score_.loud) { score_.loud = loud; score_.bus.gain.cancelScheduledValues(0); score_.bus.gain.setTargetAtTime(loud, _audio.currentTime, 0.25); }   // only on a change: a fade restarted every frame never rises
+  if (!loud) { score_.next = 0; return; }
+  const now = _audio.currentTime, pulse = tense ? 0.29 : 0.4; if (score_.next < now) score_.next = now + 0.05;
+  while (score_.next < now + 0.15) {
+    const t = score_.next, b = score_.beat++, note = k => root * 2 ** (Math.floor(k / mode.length) + mode[((k % mode.length) + mode.length) % mode.length] / 12), low = [0, 0, 3, 4][(b >> 4) % 4];
+    if (b % 16 === 0) { pluck(t, note(low) / 2, pulse * 17, 0.1, 'sine'); pluck(t, note(low + 4) / 2, pulse * 17, 0.045, 'sine'); }
+    if (Math.random() < (b % 4 === 0 ? 0.85 : b % 2 ? 0.22 : 0.5)) { score_.at = clamp(score_.at + Math.round((Math.random() - 0.5) * 5), 0, 11); pluck(t, note(score_.at + (b % 16 === 0 ? 0 : low % 2)), 1.3, 0.055); }
+    if (tense && b % 8 % 3 === 0) { const o = _audio.createOscillator(), v = _audio.createGain(); o.frequency.setValueAtTime(120, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.16); v.gain.setValueAtTime(0.16, t); v.gain.exponentialRampToValueAtTime(0.0001, t + 0.2); o.connect(v).connect(score_.bus); o.start(t); o.stop(t + 0.2); }
+    score_.next += pulse;
+  }
+}
+// Draw many still parts as few: everything under a group that shares a material becomes one mesh.
+function fuse(group, keep = new Set()) {
+  group.updateMatrixWorld(true); const home = group.matrixWorld.clone().invert(), sorts = new Map(), gone = [];
+  (function walk(o) { for (const c of o.children) { if (keep.has(c)) continue; if (c.isMesh && !c.isInstancedMesh && c.visible) { const key = `${c.material.uuid}${c.castShadow}`; if (!sorts.has(key)) sorts.set(key, []); sorts.get(key).push(c); gone.push(c); } walk(c); } })(group);
+  const v = new THREE.Vector3(), n = new THREE.Vector3(), m = new THREE.Matrix4(), nm = new THREE.Matrix3(), made = [];
+  for (const meshes of sorts.values()) {
+    const total = meshes.reduce((sum, c) => sum + (c.geometry.index ?? c.geometry.attributes.position).count, 0), at_ = new Float32Array(total * 3), up = new Float32Array(total * 3), uv = new Float32Array(total * 2); let k = 0;
+    for (const c of meshes) {
+      const { position, normal, uv: tex } = c.geometry.attributes, index = c.geometry.index, count = (index ?? position).count; m.multiplyMatrices(home, c.matrixWorld); nm.getNormalMatrix(m); const flip = m.determinant() < 0;
+      for (let i = 0; i < count; i++) { const j = flip ? i - i % 3 + 2 - i % 3 : i, a = index ? index.getX(j) : j; v.fromBufferAttribute(position, a).applyMatrix4(m).toArray(at_, k * 3); n.fromBufferAttribute(normal, a).applyMatrix3(nm).normalize().toArray(up, k * 3); if (tex) { uv[k * 2] = tex.getX(a); uv[k * 2 + 1] = tex.getY(a); } k++; }
+    }
+    const e = new THREE.BufferGeometry(); e.setAttribute('position', new THREE.BufferAttribute(at_, 3)); e.setAttribute('normal', new THREE.BufferAttribute(up, 3)); e.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    const mesh = new THREE.Mesh(e, meshes[0].material); mesh.castShadow = meshes[0].castShadow; mesh.receiveShadow = true; mesh.userData.fused = true; made.push(mesh);
+  }
+  for (const c of gone) c.removeFromParent(); group.add(...made); return group;
+}
+const scrap = group => { scene.remove(group); group.traverse(o => { if (o.userData.fused) o.geometry.dispose(); }); };
+
+const START = {}, SIDES = ['Red', 'White'], LEVEL_SAYS = ['Looks a move ahead, and slips now and then', 'Sees short combinations coming', 'Thinks as deep as it can in the time it has'];
+
+// ---- The table, the thinker and the screens, shared by the board games ----------------------------
+const { clamp, damp } = THREE.MathUtils, DARK = PALETTE.mode !== 'light';
+const mix = (a, b, t) => new THREE.Color(a).lerp(new THREE.Color(b), t);
+const INK = mix(DARK ? PALETTE.background : PALETTE.foreground, '#000000', 0.45), PALE = mix(DARK ? PALETTE.foreground : PALETTE.background, '#ffffff', DARK ? 0.6 : 0.5);
+const WOOD = mix(mix(PALETTE.orange, PALETTE.yellow, 0.6), DARK ? PALETTE.background : '#ffffff', DARK ? 0.22 : 0.3);
+const matte = (color, roughness = 0.7) => new THREE.MeshStandardMaterial({ color, roughness });
+const glowing = color => new THREE.MeshBasicMaterial({ color });
+function put(parent, geometry, material, x = 0, y = 0, z = 0, shadow = true) { const m = new THREE.Mesh(geometry, material); m.position.set(x, y, z); m.castShadow = m.receiveShadow = shadow; parent.add(m); return m; }
+function canvasTexture(size, paint) { const c = document.createElement('canvas'); c.width = c.height = size; paint(c.getContext('2d'), size); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; }
+function grain(x, size, color, lines = 90) {
+  x.fillStyle = '#' + color.getHexString(); x.fillRect(0, 0, size, size); const dark = '#' + mix(color, '#000000', 0.45).getHexString();
+  for (let i = 0; i < lines; i++) { const y = Math.random() * size, w = 4 + Math.random() * 14; x.strokeStyle = dark; x.globalAlpha = 0.05 + Math.random() * 0.12; x.lineWidth = 0.6 + Math.random() * 2; x.beginPath(); x.moveTo(0, y); x.bezierCurveTo(size * 0.3, y + w, size * 0.6, y - w, size, y + w * 0.4); x.stroke(); } x.globalAlpha = 1;
+}
+const flames = []; let motes, cursor, clock = 0;
+function buildTable(radius) {
+  const top = mix(WOOD, DARK ? PALETTE.background : PALETTE.muted, DARK ? 0.62 : 0.35), wood = new THREE.MeshStandardMaterial({ map: canvasTexture(1024, (x, s) => { grain(x, s, top, 170); x.fillStyle = '#000'; for (let i = 1; i < 6; i++) { x.globalAlpha = 0.3; x.fillRect(0, i * s / 6, s, 2.5); } }), roughness: 0.85 });
+  const t = put(scene, new THREE.CylinderGeometry(radius, radius * 0.97, 0.5, 72), wood, 0, -0.75, 0); t.castShadow = false;
+  const rim = put(scene, new THREE.TorusGeometry(radius, 0.13, 10, 90), matte(mix(top, '#000000', 0.25)), 0, -0.6, 0); rim.rotation.x = Math.PI / 2;
+  const dust = new Float32Array(180); for (let i = 0; i < 60; i++) dust.set([(Math.random() - 0.5) * radius * 2, Math.random() * 6, (Math.random() - 0.5) * radius * 2], i * 3);
+  motes = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(dust, 3)), new THREE.PointsMaterial({ color: PALETTE.yellow, size: 0.05, transparent: true, opacity: 0.5 })); scene.add(motes);
+}
+function candle(x, z, height) {
+  put(scene, new THREE.CylinderGeometry(0.5, 0.36, 0.14, 28), matte(PALETTE.yellow, 0.35), x, -0.43, z); put(scene, new THREE.CylinderGeometry(0.2, 0.22, height, 22), matte(PALE), x, -0.36 + height / 2, z);
+  const f = put(scene, new THREE.SphereGeometry(0.1, 14, 12), glowing(mix(PALETTE.yellow, PALETTE.orange, 0.35)), x, -0.36 + height + 0.2, z, false); f.scale.y = 2; flames.push(f);
+  const l = new THREE.PointLight(PALETTE.orange, DARK ? 14 : 3, 12); l.position.set(x, height + 0.6, z); scene.add(l);
+}
+function drawTable(dt) { clock += dt; flames.forEach((f, i) => { f.scale.y = 2 + 0.25 * Math.sin(clock * 9 + i * 2) + 0.15 * Math.sin(clock * 23); f.scale.x = 1 + 0.08 * Math.sin(clock * 13 + i); }); const p = motes.geometry.attributes.position; for (let i = 0; i < 60; i++) p.setY(i, (p.getY(i) + dt * (0.08 + i % 5 * 0.02)) % 6); p.needsUpdate = true; }
+
+// Scenes play one after another and hold the rules up until they finish.
+let scenes = [];
+const step = (length, tick, end) => scenes.push({ t: 0, length, tick, end });
+function runScenes(dt) { while (scenes.length && dt > 0) { const s = scenes[0], used = Math.min(dt, s.length - s.t); s.t += used; dt -= used; s.tick?.(s.length ? s.t / s.length : 1); if (s.t < s.length - 1e-9) return; scenes.shift(); s.end?.(); if (!s.length) dt -= 1e-4; } }
+
+// The computer thinks in a thread of its own, so nothing on the table ever stutters. If it can't have one, it thinks here, briefly.
+let thread = null, asked = 0, waiting = null, answer = null;
+function ask(job, done) {
+  hush(); const id = ++asked; waiting = done; const since = performance.now(), take = result => { if (id !== asked) return; const f = waiting; waiting = null; answer = { f, result, at: since + 500 }; }, here = () => setTimeout(() => { if (id === asked) take(work({ ...job, brief: true })); }, 60);
+  if (thread === null) try { thread = new Worker(URL.createObjectURL(new Blob([threadSource() + '\nonmessage = e => postMessage({ id: e.data.id, result: work(e.data.job) });'], { type: 'text/javascript' }))); } catch { thread = false; }
+  if (!thread) return here(); thread.onmessage = e => { if (e.data.id === id) take(e.data.result); }; thread.onerror = e => { e.preventDefault?.(); thread = false; here(); }; thread.postMessage({ id, job });
+}
+function hush() { asked++; answer = null; if (waiting) { waiting = null; if (thread) { thread.terminate(); thread = null; } } }
+function hear() { if (answer && !scenes.length && performance.now() >= answer.at) { const { f, result } = answer; answer = null; f(result); } }
+
+// Choices on the title screen, remembered for next time.
+const opt = { two: 0, level: 1, side: 0, ...START, ...saved.get('options', {}) }, tally = saved.get('tally', {}); let fresh = false;
+const goodRow = (id, names, at, act) => $(id).replaceChildren(...names.map((name, n) => { const b = document.createElement('button'); b.textContent = name; b.classList.toggle('on', n === at); b.onclick = e => { e.stopPropagation(); act(n); }; return b; }));
+function choose(key, value) { opt[key] = value; saved.set('options', opt); fresh = true; reset(); sound(420 + value * 90, 0.07, 'triangle', 480 + value * 90, 0.12); }
+function showChoices(waitingGame) {
+  goodRow('who', ['1 Computer', '2 Two players'], opt.two, n => choose('two', n)); goodRow('levels', ['Gentle', 'Even', 'Hard'], opt.level, n => choose('level', n)); goodRow('sides', SIDES.map((s, n) => `${s} ${n ? 'goes second' : 'goes first'}`), opt.side, n => choose('side', n)); showExtra();
+  $('levels').hidden = $('sides').hidden = !!opt.two; $('resume').hidden = !waitingGame; $('begin').hidden = !!waitingGame; const t = tally[tallyKey()]; $('tally').textContent = opt.two ? 'Take turns at the same keyboard and mouse' : t ? `Against this level: won ${t[0]}, lost ${t[1]}${t[2] ? `, drew ${t[2]}` : ''}` : LEVEL_SAYS[opt.level];
+}
+function screenInput(key) {
+  if (key === 'Digit1' || key === 'Digit2') return choose('two', +key[5] - 1), true;
+  if (!opt.two && (key === 'ArrowLeft' || key === 'ArrowRight')) return choose('level', clamp(opt.level + (key === 'ArrowLeft' ? -1 : 1), 0, 2)), true;
+  if (!opt.two && key === 'c') return choose('side', 1 - opt.side), true;
+  if (extraInput(key)) return true; if (key !== 'n') return false; saved.remove_('state'); startRound(); return true;
+}
+saved.remove_ = key => { if (!FIXED_SEED) saved.remove(key); };
+const savedGame = () => FIXED_SEED ? null : goodSave(saved.get('state', null));
+// result: 1 I won, -1 I lost, 0 drawn
+function finish(result, title, detail) { hush(); saved.remove_('state'); if (!g.two) { const t = tally[tallyKey()] ??= [0, 0, 0]; t[result > 0 ? 0 : result < 0 ? 1 : 2]++; if (!FIXED_SEED) saved.set('tally', tally); } endRound(result >= 0, { title, detail }); if (result > 0) [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => sound(f, 0.3, 'triangle', f, 0.13), i * 110)); else sound(330, 0.5, 'triangle', 220, 0.14); }
+let heraldTimer = 0; function herald(text, seconds = 1.4) { $('herald').textContent = text; $('herald').classList.add('show'); heraldTimer = seconds; }
+const lastPointer = new THREE.Vector2(); const pointerMoved = () => { if (lastPointer.equals(pointer)) return false; lastPointer.copy(pointer); return true; };
+addEventListener('keydown', e => { if (state === 'paused' && e.key.toLowerCase() === 'r' && !e.repeat && !e.ctrlKey && !e.metaKey) resign(); }); 
+function resign() { show('playing'); hush(); scenes = []; layout(); const loser = g.two ? g.turn : g.me, name = SIDES[loser]; finish(g.two ? 1 : -1, g.two ? `${SIDES[1 - loser].toUpperCase()} WINS` : 'YOU RESIGNED', `${name} resigned`); }
+
+// ---- Checkers ------------------------------------------------------------------------------------
+const tallyKey = () => `${opt.level}`, showExtra = () => {}, extraInput = () => false;
+const core = checkersCore(), sideOf = turn => turn ? -1 : 1; function work(job) { return core.think(job.p, job.brief ? Math.min(job.level, 1) : job.level, job.seen, job.seed); }
+const threadSource = () => `${checkersCore}\nconst core = checkersCore();\n${work}`;
+let g = null, views = new Map(), at = { r: 5, c: 2 }, sel = null, way = [], hint = null, board, discs, crown, squareMark, rings = [], dots = [], lastMarks = [], M2;
+const X = c => c - 3.5, Z = r => r - 3.5, flipped = () => !g.two && g.me === 1, last = a => a[a.length - 1];
+function buildDisc() {
+  const p = [[0, 0], [0.38, 0], [0.42, 0.03], [0.42, 0.15], [0.385, 0.19], [0.33, 0.19], [0.31, 0.155], [0.25, 0.155], [0.23, 0.185], [0.17, 0.185], [0.15, 0.155], [0, 0.155]].map(([x, y]) => new THREE.Vector2(x, y)); return new THREE.LatheGeometry(p, 48);
+}
+function buildCrown() { const s = new THREE.Shape(); s.moveTo(-0.2, -0.13); s.lineTo(0.2, -0.13); s.lineTo(0.24, 0.13); s.lineTo(0.1, 0); s.lineTo(0, 0.18); s.lineTo(-0.1, 0); s.lineTo(-0.24, 0.13); s.closePath(); const e = new THREE.ExtrudeGeometry(s, { depth: 0.05, bevelEnabled: true, bevelSize: 0.012, bevelThickness: 0.012, bevelSegments: 2 }); e.rotateX(-Math.PI / 2); return e; }
+function build() {
+  buildTable(8.6); buildGlow(0.35, 0.75); candle(-6.6, -3.6, 1.1); candle(6.6, -3.9, 0.7); board = new THREE.Group(); scene.add(board);
+  const frame = matte(mix(WOOD, '#000000', 0.5)); put(board, new THREE.BoxGeometry(9.1, 0.42, 9.1), frame, 0, -0.29, 0); put(board, new THREE.BoxGeometry(8.24, 0.06, 8.24), matte(PALETTE.yellow, 0.4), 0, -0.07, 0);
+  const lightWood = mix(WOOD, DARK ? PALE : '#ffffff', 0.25), darkWood = mix(mix(WOOD, PALETTE.green, 0.45), '#000000', DARK ? 0.55 : 0.4), S = 1024 / 8;
+  const face = canvasTexture(1024, x => { for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) { x.save(); x.beginPath(); x.rect(c * S, r * S, S, S); x.clip(); x.translate(c * S, r * S); grain(x, S, (r + c) % 2 ? darkWood : lightWood, 16); x.restore(); } });
+  const faceMesh = put(board, new THREE.PlaneGeometry(8, 8), new THREE.MeshStandardMaterial({ map: face, roughness: 0.65 }), 0, -0.035, 0); faceMesh.rotation.x = -Math.PI / 2; faceMesh.castShadow = false;
+  discs = buildDisc(); crown = buildCrown(); M2 = [matte(PALETTE.red, 0.45), matte(PALE, 0.45)]; M2.gold = new THREE.MeshStandardMaterial({ color: PALETTE.yellow, roughness: 0.3, emissive: PALETTE.yellow, emissiveIntensity: 0.35 });
+  const flat = (geometry, color, y, opacity = 1) => { const m = put(board, geometry, new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity }), 0, y, 0, false); m.rotation.x = -Math.PI / 2; m.visible = false; return m; };
+  const ring = new THREE.RingGeometry(0.43, 0.485, 40), dot = new THREE.CircleGeometry(0.17, 28), square = new THREE.PlaneGeometry(1, 1), box = new THREE.RingGeometry(0.62, 0.7, 4, 1, Math.PI / 4);
+  rings = Array.from({ length: 12 }, () => flat(ring, PALETTE.accent, 0)); dots = Array.from({ length: 16 }, () => flat(dot, PALETTE.green, 0.01)); lastMarks = [0, 1].map(() => flat(square, PALETTE.yellow, -0.025, 0.28)); squareMark = flat(box, mix(PALETTE.accent, '#ffffff', DARK ? 0.35 : 0), 0.012);
+}
+function resized() { fitCamera(11.6, 9.6, { tilt: 1.02, target: [0, 0, 0.15], margin: 0.87 }); fitPixels(); shadows(true); }
+function disc(piece) { const d = new THREE.Group(), side = piece > 0 ? 0 : 1; put(d, discs, M2[side]); d.userData.side = side; if (Math.abs(piece) === 2) crownDisc(d); return d; }
+function crownDisc(d) { if (d.userData.king) return; d.userData.king = true; put(d, discs, M2[d.userData.side], 0, 0.19, 0); put(d, crown, M2.gold, 0, 0.37, 0.02).rotation.y = flipped() ? Math.PI : 0; }
+const trayAt = (side, n) => [(side ? 1 : -1) * (5.1 + (n > 5 ? 0.92 : 0)), -0.45 + (n % 6 % 3) * 0.19, (side ? -1 : 1) * (3.6 - Math.floor(n % 6 / 3) * 0.95)];
+function layout() {
+  for (const v of [...board.children].filter(v => v.userData.piece)) board.remove(v); views = new Map(); board.rotation.y = flipped() ? Math.PI : 0;
+  const out = [12, 12]; g.p.b.forEach((piece, i) => { if (!piece) return; const d = disc(piece); d.userData.piece = true; d.position.set(X(i & 7), 0, Z(i >> 3)); board.add(d); views.set(i, d); out[piece > 0 ? 0 : 1]--; });
+  g.out = out; out.forEach((n, side) => { for (let k = 0; k < n; k++) { const d = disc(side ? -1 : 1); d.userData.piece = true; d.position.set(...trayAt(side, k)); board.add(d); } });
+}
+function replay(list, meta) {
+  const n = { ...meta, list: [], p: core.start(), seen: [], quiet: 0, turn: 0 }; n.seen.push(core.key(n.p)); for (const m of list) advance(n, m); return n;
+}
+function advance(n, m) { n.quiet = m.caps.length || Math.abs(n.p.b[m.from]) === 1 ? 0 : n.quiet + 1; n.p = core.play(n.p, m); n.seen.push(core.key(n.p)); n.list.push(m); n.turn = 1 - n.turn; }
+const same = (a, b) => a.from === b.from && a.path.join() === b.path.join() && a.caps.join() === b.caps.join();
+function goodSave(s) { try { if (!s || !Array.isArray(s.list) || !s.list.length) return null; let p = core.start(); for (const m of s.list) { if (!core.moves(p).some(k => same(k, m))) return null; p = core.play(p, m); } return replay(s.list, { two: s.two ? 1 : 0, level: clamp(s.level | 0, 0, 2), me: s.me ? 1 : 0 }); } catch { return null; } }
+const keep = () => { if (!FIXED_SEED) saved.set('state', { list: g.list, two: g.two, level: g.level, me: g.me }); };
+function reset() {
+  hush(); scenes = []; const old = savedGame(); g = (!fresh && old) || replay([], { two: opt.two, level: opt.level, me: opt.side }); fresh = false; score = 0; sel = hint = null; way = []; at = { r: 5, c: 2 }; if (flipped()) at = { r: 2, c: 5 }; lastPointer.copy(pointer); layout(); showChoices(old); nextTurn();
+}
+const mine = () => g.two || g.turn === g.me;
+function nextTurn() { g.moves = core.moves(g.p); sel = null; way = []; hint = null; }
+function over() {
+  const winner = 1 - g.turn; if (!g.moves.length) { const why = g.p.b.some(v => v * sideOf(g.turn) > 0) ? `${SIDES[g.turn]} has no move left` : `${SIDES[g.turn]} has no pieces left`; finish(g.two || winner === g.me ? 1 : -1, g.two ? `${SIDES[winner].toUpperCase()} WINS` : winner === g.me ? 'VICTORY' : 'DEFEAT', `${why}, after ${g.list.length} moves`); return true; }
+  if (g.seen.filter(k => k === last(g.seen)).length >= 3) { finish(0, 'DRAW', 'The same position came up three times'); return true; } if (g.quiet >= 80) { finish(0, 'DRAW', 'Forty moves each with no jump and no man moved'); return true; } return false;
+}
+function commit(m) {
+  const d = views.get(m.from), turn = g.turn, before = g.p.b[m.from]; let from = m.from; sel = hint = null; way = []; g.moves = []; views.delete(m.from);
+  m.path.forEach((to, n) => {
+    const a = [X(from & 7), Z(from >> 3)], b = [X(to & 7), Z(to >> 3)], cap = m.caps[n];
+    step(cap === undefined ? 0.2 : 0.27, k => { const e = k * k * (3 - 2 * k); d.position.set(a[0] + (b[0] - a[0]) * e, Math.sin(k * Math.PI) * (cap === undefined ? 0.18 : 0.95), a[1] + (b[1] - a[1]) * e); }, () => {
+      noise(0.05, 0.3, 1500 + n * 300); sound(170 + n * 40, 0.07, 'triangle', 110, 0.2); if (cap === undefined) return; const v = views.get(cap); views.delete(cap); shake = 0.12; sound(330 * 1.19 ** n, 0.12, 'triangle', 330 * 1.19 ** n, 0.12); flying.push({ v, from: v.position.clone(), to: new THREE.Vector3(...trayAt(1 - turn, g.out[1 - turn]++)), t: -0.02 * n });
+    }); from = to;
+  });
+  advance(g, m); views.set(from, d); if (Math.abs(g.p.b[from]) === 2 && Math.abs(before) === 1) step(0.35, k => { d.rotation.y = k * Math.PI * 2; d.position.y = Math.sin(k * Math.PI) * 0.5; if (k > 0.5) crownDisc(d); }, () => { d.rotation.y = 0; crownDisc(d); [660, 880, 1100].forEach((f, i) => setTimeout(() => sound(f, 0.16, 'triangle', f, 0.12), i * 70)); });
+  step(0, null, () => { nextTurn(); if (!over()) { keep(); if (g.moves[0].caps.length && mine() && !g.told) { g.told = true; herald('A jump must be taken', 1.8); } } });
+}
+let flying = [];
+// Choosing a move: a piece, then where it lands. Only a jump that forks needs each landing pointed out.
+const from = i => g.moves.filter(m => m.from === i), open = () => sel === null ? [] : from(sel).filter(m => way.every((s, n) => m.path[n] === s));
+function press(i) {
+  if (sel !== null && i !== sel || way.length) {
+    const list = open(), ends = list.filter(m => last(m.path) === i), nexts = list.filter(m => m.path[way.length] === i);
+    if (ends.length === 1) return commit(ends[0]); if (nexts.length) { way.push(i); const left = open(), done = left.find(m => m.path.length === way.length); if (left.length === 1 || done) commit(done ?? left[0]); else sound(500, 0.05, 'triangle'); return; }
+  }
+  if (from(i).length) { sel = sel === i ? null : i; way = []; sound(520, 0.05, 'triangle', 640, 0.1); return; }
+  const own = g.p.b[i] * sideOf(g.turn) > 0; if (own) herald(g.moves[0]?.caps.length ? 'Another piece must jump' : 'That piece is blocked'); sel = null; way = []; sound(150, 0.09, 'triangle', 110, 0.12);
+}
+function undo() { if (!g.list.length || (!g.two && g.list.length < 2 && g.me === 1)) return void sound(150, 0.09, 'triangle', 110, 0.12); hush(); scenes = []; flying = []; let n = g.list.length - 1; if (!g.two) while (n > 0 && n % 2 !== g.me) n--; g = replay(g.list.slice(0, n), { two: g.two, level: g.level, me: g.me, told: g.told }); layout(); nextTurn(); if (g.list.length) keep(); else saved.remove_('state'); sound(400, 0.1, 'triangle', 280, 0.12); }
+const think = (level, done) => ask({ p: g.p, level, seen: g.seen, seed: 1 + Math.floor(random() * 1e9) }, done);
+function askHint() { if (!mine() || scenes.length || waiting || answer) return; think(1, r => { hint = r.move; if (hint) { at = { r: hint.from >> 3, c: hint.from & 7 }; sel = hint.from; way = []; sound(880, 0.1, 'triangle', 990, 0.1); } }); }
+function update(dt) {
+  runScenes(dt); if (state !== 'playing') return; if (wasPressed('undo')) return undo(); hear(); if (scenes.length || state !== 'playing') return;
+  if (!mine()) { if (!waiting && !answer) think(g.level, r => commit(g.moves.find(m => same(m, r.move)) ?? g.moves[0])); return; }
+  if (wasPressed('hint')) return askHint(); const s = flipped() ? -1 : 1, dc = (wasPressed('right') ? 1 : 0) - (wasPressed('left') ? 1 : 0), dr = (wasPressed('down') ? 1 : 0) - (wasPressed('up') ? 1 : 0);
+  if (dc || dr) { at = { r: clamp(at.r + dr * s, 0, 7), c: clamp(at.c + dc * s, 0, 7) }; sound(300, 0.025, 'triangle', 300, 0.05); }
+  const click = wasClicked(0); if (pointerMoved() || click) { const p = pickPlane(0.1); if (p) { board.worldToLocal(p); const c = Math.floor(p.x + 4), r = Math.floor(p.z + 4); if (r >= 0 && c >= 0 && r < 8 && c < 8) { at = { r, c }; if (click) press(r * 8 + c); } } }
+  else if (wasPressed('action')) press(at.r * 8 + at.c); else if (wasPressed('cancel')) { sel = null; way = []; }
+}
+function draw(dt) {
+  drawTable(dt); if (state !== 'paused') for (const f of flying) { f.t += dt * 2.2; const k = clamp(f.t, 0, 1), e = 1 - (1 - k) ** 2; f.v.position.lerpVectors(f.from, f.to, e); f.v.position.y += Math.sin(k * Math.PI) * 1.6; f.v.rotation.x = (1 - k) * k * 9; } flying = flying.filter(f => f.t < 1 || (f.v.rotation.x = 0, f.v.position.copy(f.to), false));
+  shadows(true); const playing = state === 'playing', idle = playing && mine() && !scenes.length, pulse = 0.5 + 0.5 * Math.sin(clock * 5); music(110, [0, 2, 3, 5, 7, 9, 10], false, playing || state === 'title');
+  const froms = idle && sel === null ? [...new Set(g.moves.map(m => m.from))] : sel !== null ? [sel] : []; rings.forEach((m, n) => { m.visible = n < froms.length; if (m.visible) { m.position.set(X(froms[n] & 7), 0.004, Z(froms[n] >> 3)); m.scale.setScalar(sel === null ? 1 : 1.03 + 0.05 * pulse); } });
+  const spots = idle ? [...new Set(open().flatMap(m => [m.path[way.length], last(m.path)]))].filter(s => s !== undefined && !way.includes(s)) : []; dots.forEach((m, n) => { m.visible = n < spots.length; if (m.visible) { m.position.set(X(spots[n] & 7), 0.01, Z(spots[n] >> 3)); m.scale.setScalar(hint && last(hint.path) === spots[n] ? 1.5 + 0.5 * pulse : 1); } });
+  const m = last(g.list); lastMarks.forEach((k, n) => { k.visible = !!m; if (m) { const i = n ? last(m.path) : m.from; k.position.set(X(i & 7), -0.025, Z(i >> 3)); } });
+  squareMark.visible = idle; squareMark.position.x = damp(squareMark.position.x, X(at.c), 30, dt); squareMark.position.z = damp(squareMark.position.z, Z(at.r), 30, dt); if (sel !== null && views.get(sel) && !scenes.length) views.get(sel).position.y = damp(views.get(sel).position.y, 0.18, 18, dt); if (!scenes.length) for (const [i, v] of views) if (i !== sel) v.position.y = damp(v.position.y, 0, 18, dt);
+  document.body.classList.toggle('playing', playing); if (heraldTimer > 0 && (heraldTimer -= dt) <= 0) $('herald').classList.remove('show');
+  const name = SIDES[g.turn], text = g.two ? `${name} to move` : mine() ? `Your move, ${name.toLowerCase()}` : `${name} is thinking`; if ($('turn').textContent !== text) $('turn').textContent = text; $('turn').dataset.side = g.turn;
+  const count = `Red ${12 - g.out[0]} · White ${12 - g.out[1]}`; if ($('count').textContent !== count) $('count').textContent = count; $('foe').textContent = g.two ? 'Two players' : ['Gentle', 'Even', 'Hard'][g.level]; $('tip').textContent = !idle ? '' : way.length || sel !== null ? 'Choose where it lands' : g.moves[0]?.caps.length ? 'You must jump' : 'Choose a piece';
+}
+
+// =============================================================================
+// THE FRAME, PART TWO: screens, rounds and the loop. Keep it.
+// =============================================================================
+$('best').textContent = best === null ? '—' : formatScore(best);
+
+function show(next) {
+  state = next;
+  for (const id of ['title', 'paused', 'over', 'help']) $(id).classList.toggle('show', id === next || (id === 'over' && next === 'won'));
+}
+
+function startRound() {
+  reset();
+  _stepPressed.clear();               // the key that started the round is not its first move
+  _stepClicks.clear();
+  show('playing');
+  sound(440, 0.12, 'square', 880);
+}
+
+function endRound(won, { title, detail } = {}) {
+  if (state !== 'playing') return;
+  // A first round that scored nothing sets no best worth cheering.
+  const isBest = BEST_IS === 'lower' ? won && (best === null || score < best) : score > (best ?? 0);
+  if (isBest) { best = score; saved.set('best', best); $('best').textContent = formatScore(best); }
+  $('over-title').textContent = title ?? (won ? 'YOU WIN' : 'GAME OVER');
+  $('over-detail').textContent = detail ?? `Score ${formatScore(score)}`;
+  $('over-best').textContent = isBest ? 'New best!' : '';
+  show(won ? 'won' : 'over');
+}
+
+for (const line of document.querySelectorAll('.leave')) line.hidden = history.length <= 1;
+
+const SIDE_CSS = [PALETTE.red, '#' + PALE.getHexString()];
+
+// The loop: keys → fixed-step simulation → draw → render. Game rules never run in draw.
+const STEP = 1 / 120, _clock = new THREE.Clock();
+let _accumulator = 0;
+
+function frame() {
+  const dt = Math.min(_clock.getDelta(), 0.1);       // a hidden window must not leap ahead
+
+  if (wasPressed('mute')) { _muted = !_muted; saved.set('muted', _muted); }
+  if (state === 'help') {
+    if (_pressed.size) show(_helpFrom);
+  } else if (wasPressed('help') && state !== 'playing') {
+    _helpFrom = state;
+    show('help');
+  } else if ((state === 'title' || state === 'over' || state === 'won') && wasPressed('pause') && history.length > 1) {
+    history.back();                                      // back to Game Vibes, which opened the game
+  } else if (state === 'title' || state === 'over' || state === 'won') {
+    const kept = typeof screenInput === 'function' && [..._pressed].some(key => screenInput(key));
+    if (!kept && (wasPressed('action') || wasClicked(0))) startRound();
+  } else if (state === 'paused') {
+    if (wasPressed('pause')) show('playing');
+    else if (wasPressed('leave') && history.length > 1) history.back();   // back to Game Vibes, mid-round
+  } else if (wasPressed('pause')) {
+    show('paused');
+  } else {
+    _accumulator += dt;
+    for (let steps = 0; _accumulator >= STEP && steps < 12 && state === 'playing'; steps++) {
+      _inStep = true;
+      update(STEP);
+      _inStep = false;
+      _stepPressed.clear();
+      _stepClicks.clear();
+      _accumulator -= STEP;
+    }
+  }
+  if (state !== 'playing') { _accumulator = 0; _stepPressed.clear(); _stepClicks.clear(); }
+  _pressed.clear();
+  _clicks.clear();
+
+  if (typeof draw === 'function') draw(dt, _accumulator / STEP);
+  $('score').textContent = formatScore(score);
+  shake = Math.max(0, shake - dt);
+  const shakeX = (Math.random() - 0.5) * shake, shakeY = (Math.random() - 0.5) * shake;
+  camera.position.x += shakeX;
+  camera.position.y += shakeY;
+  if (composer) composer.render(); else renderer.render(scene, camera);
+  camera.position.x -= shakeX;
+  camera.position.y -= shakeY;
+}
+
+for (const b of document.querySelectorAll('#panel button')) b.onclick = () => _stepPressed.add(ACTIONS[b.id][0]);
+$('yield').onclick = resign;
+[0, 1].forEach(n => { const s = document.createElement('style'); s.textContent = `#turn[data-side="${n}"] { --side: ${SIDE_CSS[n]}; }`; document.head.append(s); });
+build();
+if (typeof resized === 'function') resized();
+reset();
+renderer.setAnimationLoop(frame);
+</script>
+</body>
+</html>
