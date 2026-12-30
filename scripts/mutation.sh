@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mutation testing of src/rules.js with StrykerJS: changes the rules in thousands of small ways and
+# Mutation testing of the rules with StrykerJS: changes the rules in thousands of small ways and
 # expects the tests to notice every one. Fails if any change goes unnoticed.
 #
 # Stryker is installed from scripts/mutation-deps/package-lock.json into a temporary folder, and only a
@@ -31,11 +31,13 @@ for (const [file, { source, mutants }] of Object.entries(files)) {
   const lines = source.split('\n');
   for (const m of mutants) {
     tally[m.status] = (tally[m.status] ?? 0) + 1;
-    if (!['Survived', 'NoCoverage', 'Timeout'].includes(m.status)) continue;
+    if (!['Survived', 'NoCoverage'].includes(m.status)) continue;
     const { start, end } = m.location, was = start.line === end.line ? lines[start.line - 1].slice(start.column - 1, end.column - 1) : lines[start.line - 1].slice(start.column - 1) + ' ...';
     console.log(`${m.status} ${file}:${start.line}:${start.column} ${m.mutatorName}: ${was} -> ${String(m.replacement).replace(/\s+/g, ' ')}`);
   }
 }
 console.log(Object.entries(tally).map(([k, n]) => `${k} ${n}`).join(', '));
 JS
+[[ -z ${KEEP_REPORT:-} ]] || cp "$report" "$KEEP_REPORT"
+TMPDIR=$work node "$here/scripts/retry-timeouts.mjs" "$report" "$here" "${JOBS:-$(($(nproc) / 2))}" || status=1
 exit "$status"

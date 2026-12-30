@@ -13,6 +13,7 @@ function grain(x, size, color, lines = 90) {
 }
 const flames = []; let motes, cursor, clock = 0;
 function buildTable(radius) {
+  for (const [n, color] of SIDE_CSS.entries()) { const s = document.createElement('style'); s.textContent = `#turn[data-side="${n}"] { --side: ${color}; }`; document.head.append(s); }
   const top = mix(WOOD, DARK ? PALETTE.background : PALETTE.muted, DARK ? 0.62 : 0.35), wood = new THREE.MeshStandardMaterial({ map: canvasTexture(1024, (x, s) => { grain(x, s, top, 170); x.fillStyle = '#000'; for (let i = 1; i < 6; i++) { x.globalAlpha = 0.3; x.fillRect(0, i * s / 6, s, 2.5); } }), roughness: 0.85 });
   const t = put(scene, new THREE.CylinderGeometry(radius, radius * 0.97, 0.5, 72), wood, 0, -0.75, 0); t.castShadow = false;
   const rim = put(scene, new THREE.TorusGeometry(radius, 0.13, 10, 90), matte(mix(top, '#000000', 0.25)), 0, -0.6, 0); rim.rotation.x = Math.PI / 2;
@@ -24,7 +25,7 @@ function candle(x, z, height) {
   const f = put(scene, new THREE.SphereGeometry(0.1, 14, 12), glowing(mix(PALETTE.yellow, PALETTE.orange, 0.35)), x, -0.36 + height + 0.2, z, false); f.scale.y = 2; flames.push(f);
   const l = new THREE.PointLight(PALETTE.orange, DARK ? 14 : 3, 12); l.position.set(x, height + 0.6, z); scene.add(l);
 }
-function drawTable(dt) { clock += dt; flames.forEach((f, i) => { f.scale.y = 2 + 0.25 * Math.sin(clock * 9 + i * 2) + 0.15 * Math.sin(clock * 23); f.scale.x = 1 + 0.08 * Math.sin(clock * 13 + i); }); const p = motes.geometry.attributes.position; for (let i = 0; i < 60; i++) p.setY(i, (p.getY(i) + dt * (0.08 + i % 5 * 0.02)) % 6); p.needsUpdate = true; }
+function drawTable(dt) { if (calm()) return; clock += dt; flames.forEach((f, i) => { f.scale.y = 2 + 0.25 * Math.sin(clock * 9 + i * 2) + 0.15 * Math.sin(clock * 23); f.scale.x = 1 + 0.08 * Math.sin(clock * 13 + i); }); const p = motes.geometry.attributes.position; for (let i = 0; i < 60; i++) p.setY(i, (p.getY(i) + dt * (0.08 + i % 5 * 0.02)) % 6); p.needsUpdate = true; }
 
 // Scenes play one after another and hold the rules up until they finish.
 let scenes = [];
@@ -34,20 +35,21 @@ function runScenes(dt) { while (scenes.length && dt > 0) { const s = scenes[0], 
 // The computer thinks in a thread of its own, so nothing on the table ever stutters. If it can't have one, it thinks here, briefly.
 let thread = null, asked = 0, waiting = null, answer = null;
 function ask(job, done) {
-  hush(); const id = ++asked; waiting = done; const since = performance.now(), take = result => { if (id !== asked) return; const f = waiting; waiting = null; answer = { f, result, at: since + 500 }; }, here = () => setTimeout(() => { if (id === asked) take(work({ ...job, brief: true })); }, 60);
-  if (thread === null) try { thread = new Worker(URL.createObjectURL(new Blob([threadSource() + '\nonmessage = e => postMessage({ id: e.data.id, result: work(e.data.job) });'], { type: 'text/javascript' }))); } catch { thread = false; }
-  if (!thread) return here(); thread.onmessage = e => { if (e.data.id === id) take(e.data.result); }; thread.onerror = e => { e.preventDefault?.(); thread = false; here(); }; thread.postMessage({ id, job });
+  hush(); const id = ++asked; waiting = done; const since = performance.now(), take = result => { if (id !== asked) return; log('info', 'thought', { ms: Math.round(performance.now() - since), depth: result.depth, runs: result.runs }); const f = waiting; waiting = null; answer = { f, result, at: since + 500 }; }, here = () => setTimeout(() => { if (id === asked) take(work({ ...job, brief: true })); }, 60);
+  if (thread === null) try { thread = new Worker(URL.createObjectURL(new Blob([threadSource() + '\nonmessage = e => postMessage({ id: e.data.id, result: work(e.data.job) });'], { type: 'text/javascript' }))); } catch { thread = false; log('warn', 'no thread'); }
+  if (!thread) return here(); thread.onmessage = e => { if (e.data.id === id) take(e.data.result); }; thread.onerror = e => { e.preventDefault?.(); log('error', 'thread', { message: e.message }); thread = false; here(); }; thread.postMessage({ id, job });
 }
 function hush() { asked++; answer = null; if (waiting) { waiting = null; if (thread) { thread.terminate(); thread = null; } } }
 function hear() { if (answer && !scenes.length && performance.now() >= answer.at) { const { f, result } = answer; answer = null; f(result); } }
 
+const LEVELS = ['gentle', 'even', 'hard'], LEVEL_NAMES = LEVELS.map(l => say(l)), SIDES = [say('side0'), say('side1')], winsTitle = side => say('wins', { who: SIDES[side].toLocaleUpperCase(LANG) });
 // Choices on the title screen, remembered for next time.
-const opt = { two: 0, level: 1, side: 0, ...START, ...saved.get('options', {}) }, tally = saved.get('tally', {}); let fresh = false;
-const goodRow = (id, names, at, act) => $(id).replaceChildren(...names.map((name, n) => { const b = document.createElement('button'); b.textContent = name; b.classList.toggle('on', n === at); b.onclick = e => { e.stopPropagation(); act(n); }; return b; }));
+const opt = { two: 0, level: 1, side: 0, lot: 0, ...saved.get('options', {}) }, tally = saved.get('tally', {}); let fresh = false;
+function goodRow(id, names, at, act) { while ($(id).children.length < names.length) $(id).append(document.createElement('button')); names.forEach((name, n) => { const b = $(id).children[n]; b.textContent = name; b.classList.toggle('on', n === at); b.setAttribute('aria-pressed', n === at); b.onclick = () => act(n); }); }
 function choose(key, value) { opt[key] = value; saved.set('options', opt); fresh = true; reset(); sound(420 + value * 90, 0.07, 'triangle', 480 + value * 90, 0.12); }
 function showChoices(waitingGame) {
-  goodRow('who', ['1 Computer', '2 Two players'], opt.two, n => choose('two', n)); goodRow('levels', ['Gentle', 'Even', 'Hard'], opt.level, n => choose('level', n)); goodRow('sides', SIDES.map((s, n) => `${s} ${n ? 'goes second' : 'goes first'}`), opt.side, n => choose('side', n)); showExtra();
-  $('levels').hidden = $('sides').hidden = !!opt.two; $('resume').hidden = !waitingGame; $('begin').hidden = !!waitingGame; const t = tally[tallyKey()]; $('tally').textContent = opt.two ? 'Take turns at the same keyboard and mouse' : t ? `Against this level: won ${t[0]}, lost ${t[1]}${t[2] ? `, drew ${t[2]}` : ''}` : LEVEL_SAYS[opt.level];
+  goodRow('who', [say('solo'), say('pair')], opt.two, n => choose('two', n)); goodRow('levels', LEVEL_NAMES, opt.level, n => choose('level', n)); goodRow('sides', SIDES.map((who, n) => say(n ? 'goesSecond' : 'goesFirst', { who })), opt.side, n => choose('side', n)); showExtra();
+  $('levels').hidden = $('sides').hidden = !!opt.two; $('resume').hidden = !waitingGame; $('begin').hidden = !!waitingGame; const t = tally[tallyKey()]; $('tally').textContent = opt.two ? say('sharedSays') : t ? say(t[2] ? 'tallyDrawn' : 'tally', { won: t[0], lost: t[1], drew: t[2] ?? 0 }) : say(`${LEVELS[opt.level]}Says`);
 }
 function screenInput(key) {
   if (key === 'Digit1' || key === 'Digit2') return choose('two', +key[5] - 1), true;
@@ -59,7 +61,8 @@ saved.remove_ = key => { if (!FIXED_SEED) saved.remove(key); };
 const savedGame = () => FIXED_SEED ? null : goodSave(saved.get('state', null));
 // result: 1 I won, -1 I lost, 0 drawn
 function finish(result, title, detail) { hush(); saved.remove_('state'); if (!g.two) { const t = tally[tallyKey()] ??= [0, 0, 0]; t[result > 0 ? 0 : result < 0 ? 1 : 2]++; if (!FIXED_SEED) saved.set('tally', tally); } endRound(result >= 0, { title, detail }); if (result > 0) [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => sound(f, 0.3, 'triangle', f, 0.13), i * 110)); else sound(330, 0.5, 'triangle', 220, 0.14); }
-let heraldTimer = 0; function herald(text, seconds = 1.4) { $('herald').textContent = text; $('herald').classList.add('show'); heraldTimer = seconds; }
+let heraldTimer = 0; function herald(text, seconds = 1.4) { tell(text); $('herald').textContent = text; $('herald').classList.add('show'); heraldTimer = seconds; }
+$('yield').onclick = resign; for (const id of ['hint', 'undo', 'pass', 'estimate']) if ($(id)) $(id).onclick = () => _stepPressed.add(ACTIONS[id][0]);
 const lastPointer = new THREE.Vector2(); const pointerMoved = () => { if (lastPointer.equals(pointer)) return false; lastPointer.copy(pointer); return true; };
-addEventListener('keydown', e => { if (state === 'paused' && e.key.toLowerCase() === 'r' && !e.repeat && !e.ctrlKey && !e.metaKey) resign(); }); 
-function resign() { show('playing'); hush(); scenes = []; layout(); const loser = g.two ? g.turn : g.me, name = SIDES[loser]; finish(g.two ? 1 : -1, g.two ? `${SIDES[1 - loser].toUpperCase()} WINS` : 'YOU RESIGNED', `${name} resigned`); }
+addEventListener('keydown', e => { if (state === 'paused' && e.key.toLowerCase() === 'g' && !e.repeat && !e.ctrlKey && !e.metaKey) resign(); }); 
+function resign() { if (typeof look !== 'undefined' && look) return; show('playing'); hush(); scenes = []; layout(); const loser = g.two ? g.turn : g.me, name = SIDES[loser]; finish(g.two ? 1 : -1, g.two ? winsTitle(1 - loser) : say('resigned'), say('gaveUp', { who: name })); }

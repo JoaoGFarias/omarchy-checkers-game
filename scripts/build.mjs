@@ -8,6 +8,8 @@ import fs from 'node:fs';
 const root = new URL('../', import.meta.url), read = name => fs.readFileSync(new URL(name, root), 'utf8');
 const page = read('src/page.html').replace(/^\/\/ @include (\S+)\n/gm, (_, name) => read(`src/${name}`).replace(/^export /gm, ''));
 
+new Function(/<script type="module">([\s\S]*)<\/script>/.exec(page)[1]);     // throws if the parts don't fit together, such as two using one name
+
 if (process.argv.includes('--check')) {
   if (read('index.html') !== page) { console.error('index.html is out of date: run `npm run build`'); process.exit(1); }
 } else fs.writeFileSync(new URL('index.html', root), page);

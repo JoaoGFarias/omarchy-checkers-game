@@ -5,6 +5,8 @@ Classic checkers for [Omarchy](https://omarchy.org) Game Vibes, against the comp
 ![A king about to jump](screenshot.png)
 
 - Three levels. The computer thinks in the background, so the board never stutters.
+- After a game, a review shows the moves that cost you most, and what was better.
+- Start from the usual position, or from three opening moves drawn by lot that leave the game even.
 - American rules: men move and jump forward, kings both ways, and a jump must be taken.
 - Hints, undo, and a saved game that waits for you.
 - A draw is called when a position comes up three times, or after forty moves each with no jump and no man moved.
@@ -17,15 +19,28 @@ Classic checkers for [Omarchy](https://omarchy.org) Game Vibes, against the comp
 | Space | Pick a piece, then where it lands |
 | H | Suggest a move |
 | U | Take back your last move |
+| B | The usual start, or an opening drawn by lot, on the title |
+| E | Review the game, once it is over; then ← → to look through it, X to leave |
+| G | Give up, when paused |
+| I | Read out where things stand |
+| O | Options, when paused or on the title |
 | Esc or P | Pause, resume, or go back to the list |
 | M | Sound on or off |
 
 One HTML file drawn with three.js, with nothing to download. It follows your Omarchy theme.
+
+## For everyone
+
+- English, Portuguese, Spanish, French and German. It follows your system, or choose in the options. The translations were made by an AI and no native speaker has checked them yet, so corrections are welcome.
+- Playable by keyboard alone, with a gamepad, or with a mouse. The board, the turns and the results are also there for screen readers, though this has been checked only by automated tests so far.
+- Options (O) for less movement and no glow. Less movement is the default if your system asks for it. Text colours are adjusted where a theme would make them hard to read.
+- If something goes wrong, the options have a log to look at or save. It stays on your computer, and leaves out file paths.
 
 ## Working on it
 
 Change the parts in `src/`, then run `npm run build` to put them together into `index.html`. There is nothing to install.
 
 - `npm test` runs the unit tests and checks that `index.html` is up to date.
-- `npm run coverage` and `npm run mutation` hold the rules and the computer player, in `src/rules.js`, to 100% coverage and a 100% mutation score.
+- `npm run coverage` and `npm run mutation` hold the rules and the computer player in `src/rules.js`, and what all these games share in `src/shared/kit.js`, to 100% coverage and a 100% mutation score.
+- All texts are in `src/words.js` and `src/shared/words.js`, one block for each language.
 - `npm run browser` plays the game in a headless browser.

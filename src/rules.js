@@ -66,22 +66,42 @@ export function checkersCore(now = Date.now) {
     return lead + Math.sign(lead) * Math.max(0, 14 - count) * Math.min(4, Math.abs(lead) / 60);      // ahead: trade down
   }
 
+  // A win is worth less the further off it is. Remembered, it is counted from the position itself, so it holds wherever that comes up again.
+  const fromHere = (v, ply) => v + Math.round(v / 10000) * ply;
+
+  // Looks ahead, remembering every position it has searched. It gives up once late(), if given, says so.
+  function searcher(late) {
+    // How deep a position was searched, its value, whether that is exact (0), at least (1) or at most (-1), and its best move.
+    const known = new Map(), liked = Array(4096).fill(0), code = m => m.from << 6 | m.path.at(-1);
+    return function search(p, d, a, z, ply) {
+      if (late?.()) return 0;
+      const list = moves(p);
+      if (!list.length) return ply - 10000;
+      if (d <= 0 && !list[0].caps.length) return worth(p);
+      const id = key(p), was = known.get(id), v = was && fromHere(was.v, -ply);
+      if (was?.d >= d && [v <= a, true, v >= z][was.kind + 1]) return v;
+      const rank = m => code(m) === was?.best ? Infinity : m.caps.length * 1e9 + liked[code(m)];
+      list.sort((x, y) => rank(y) - rank(x));
+      let top = -Infinity, best;
+      for (const m of list) {
+        const v = -search(play(p, m), d - 1, -z, -Math.max(a, top), ply + 1);
+        if (v > top) { top = v; best = code(m); }
+        if (top >= z) { liked[best] += d * d; break; }
+      }
+      known.set(id, { d, v: fromHere(top, ply), kind: top >= z ? 1 : top <= a ? -1 : 0, best });
+      return top;
+    };
+  }
+
+  const look = (p, depth) => searcher()(p, depth, -Infinity, Infinity, 0);
+
   // The computer's move. It looks one move deeper at a time until its depth or its time runs out.
   // seen: keys of positions already played, which it avoids repeating. seed: makes its slips repeatable.
   function think(p, level, seen, seed) {
     const { depth, ms, noise } = LEVELS[level], end = now() + ms;
     let s = seed, count = 0, late = false;
     const random = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
-    function search(p, d, a, z, ply) {
-      if (++count % 256 === 0 && now() > end) late = true;
-      if (late) return 0;
-      const list = moves(p);
-      if (!list.length) return ply - 10000;
-      if (d <= 0 && !list[0].caps.length) return worth(p);
-      list.sort((x, y) => y.caps.length - x.caps.length);
-      for (const m of list) { const v = -search(play(p, m), d - 1, -z, -a, ply + 1); if (v >= z) return v; a = Math.max(a, v); }
-      return a;
-    }
+    const search = searcher(() => { if (++count % 256 === 0 && now() > end) late = true; return late; });
     let root = moves(p).map(m => ({ m, v: 0, bias: (random() - 0.5) * 2 * noise })), reached = 0;
     if (root.length < 2) return { move: root[0]?.m ?? null, depth: 0, score: 0, count };
     for (let d = 1; d <= depth; d++) {
@@ -100,7 +120,34 @@ export function checkersCore(now = Date.now) {
     }
     return { move: root[0].m, depth: reached, score: Math.round(root[0].v), count };
   }
-  return { start, moves, play, key, think, worth };
+
+  // Three opening moves drawn by lot that leave the game even. pick(n): a number below n.
+  function lots(pick) {
+    for (;;) {
+      const list = [];
+      let p = start();
+      for (let k = 0; k < 3; k++) { const all = moves(p), m = all[pick(all.length)]; list.push(m); p = play(p, m); }
+      if (Math.abs(look(p, 6)) <= 20) return list;
+    }
+  }
+
+  // The moves that cost a player most, worst first: [{ n, move, better, cost }], where cost is the share of the
+  // winning chances thrown away. who: 0 for the side that moved first. lot: opening moves nobody chose.
+  function review(list, who, lot) {
+    const search = searcher(), chance = v => v / (Math.abs(v) + 250), found = [];
+    let p = start();
+    list.forEach((move, n) => {
+      if (n % 2 === who && n >= lot) {
+        const rated = moves(p).map(m => ({ m, v: chance(-search(play(p, m), 5, -Infinity, Infinity, 1)) })).sort((x, y) => y.v - x.v);
+        const mine = rated.find(({ m }) => m.from === move.from && String(m.path) === String(move.path));
+        const cost = (rated[0].v - mine.v) / 2;
+        if (Math.round(cost * 100) >= 7) found.push({ n, move, better: rated[0].m, cost });
+      }
+      p = play(p, move);
+    });
+    return found.sort((x, y) => y.cost - x.cost).slice(0, 3);
+  }
+  return { start, moves, play, key, think, look, fromHere, worth, lots, review };
 }
 
 // A game is its list of moves; everything else follows from playing them through. turn is 0 for red, 1 for white.
@@ -118,7 +165,8 @@ export function checkersGame(core) {
     n.list.push(m);
     n.turn = 1 - n.turn;
   }
-  const meta = ({ two, level, me }) => ({ two: two ? 1 : 0, level: [0, 1, 2].includes(level) ? level : 1, me: me ? 1 : 0 });
+  // lot: how many of the first moves were drawn by lot, and so can't be taken back.
+  const meta = ({ two, level, me, lot }) => ({ two: two ? 1 : 0, level: [0, 1, 2].includes(level) ? level : 1, me: me ? 1 : 0, lot: lot ? 3 : 0 });
   // A saved game, checked move by move, or null if it isn't one worth going back to.
   function restore(saved) {
     if (!Array.isArray(saved?.list) || !saved.list.length) return null;
@@ -134,8 +182,8 @@ export function checkersGame(core) {
   }
   // How many moves are left after taking one back: against the computer, back to the player's own turn. -1 if there is nothing to take back.
   function undoTo(n) {
-    const back = n.list.length - 1;
-    return n.two || back % 2 === n.me ? back : back - 1 < 0 ? -1 : back - 1;
+    const last = n.list.length - 1, to = n.two || last % 2 === n.me ? last : last - 1;
+    return to < n.lot ? -1 : to;
   }
   return { replay, advance, restore, verdict, undoTo, sameMove };
 }

@@ -1,8 +1,8 @@
 // ---- Checkers ------------------------------------------------------------------------------------
-const tallyKey = () => `${opt.level}`, showExtra = () => {}, extraInput = () => false;
-const core = checkersCore(), sideOf = turn => turn ? -1 : 1; function work(job) { return core.think(job.p, job.brief ? Math.min(job.level, 1) : job.level, job.seen, job.seed); }
+const SIDE_CSS = [PALETTE.red, '#' + PALE.getHexString()], tallyKey = () => `${opt.level}`, showExtra = () => goodRow('openings', [say('usual'), say('byLot')], opt.lot, n => choose('lot', n)), extraInput = key => key === 'b' && (choose('lot', 1 - opt.lot), true);
+const core = checkersCore(), sideOf = turn => turn ? -1 : 1; function work(job) { return job.review ? core.review(job.review, job.who, job.lot) : core.think(job.p, job.brief ? Math.min(job.level, 1) : job.level, job.seen, job.seed); }
 const threadSource = () => `${checkersCore}\nconst core = checkersCore();\n${work}`;
-let g = null, views = new Map(), at = { r: 5, c: 2 }, sel = null, way = [], hint = null, board, discs, crown, squareMark, rings = [], dots = [], lastMarks = [], M2;
+let g = null, views = new Map(), at = { r: 5, c: 2 }, sel = null, way = [], hint = null, board, discs, crown, squareMark, rings = [], dots = [], lastMarks = [], M2, moving = true, told = '';
 const X = c => c - 3.5, Z = r => r - 3.5, flipped = () => !g.two && g.me === 1, last = a => a[a.length - 1];
 function buildDisc() {
   const p = [[0, 0], [0.38, 0], [0.42, 0.03], [0.42, 0.15], [0.385, 0.19], [0.33, 0.19], [0.31, 0.155], [0.25, 0.155], [0.23, 0.185], [0.17, 0.185], [0.15, 0.155], [0, 0.155]].map(([x, y]) => new THREE.Vector2(x, y)); return new THREE.LatheGeometry(p, 48);
@@ -29,16 +29,15 @@ function layout() {
   g.out = out; out.forEach((n, side) => { for (let k = 0; k < n; k++) { const d = disc(side ? -1 : 1); d.userData.piece = true; d.position.set(...trayAt(side, k)); board.add(d); } });
 }
 const { replay, advance, restore: goodSave, verdict, undoTo, sameMove } = checkersGame(core);
-const keep = () => { if (!FIXED_SEED) saved.set('state', { list: g.list, two: g.two, level: g.level, me: g.me }); };
+const keep = () => { if (!FIXED_SEED) saved.set('state', { list: g.list, two: g.two, level: g.level, me: g.me, lot: g.lot }); };
 function reset() {
-  hush(); scenes = []; const old = savedGame(); g = (!fresh && old) || replay([], { two: opt.two, level: opt.level, me: opt.side }); fresh = false; score = 0; sel = hint = null; way = []; at = { r: 5, c: 2 }; if (flipped()) at = { r: 2, c: 5 }; lastPointer.copy(pointer); layout(); showChoices(old); nextTurn();
+  hush(); scenes = []; const old = savedGame(); g = (!fresh && old) || replay(opt.lot ? core.lots(n => Math.floor(random() * n)) : [], { two: opt.two, level: opt.level, me: opt.side, lot: opt.lot ? 3 : 0 }); look = null; fresh = false; score = 0; sel = hint = null; way = []; at = { r: 5, c: 2 }; if (flipped()) at = { r: 2, c: 5 }; lastPointer.copy(pointer); layout(); showChoices(old); nextTurn();
 }
 const mine = () => g.two || g.turn === g.me;
 function nextTurn() { g.moves = core.moves(g.p); sel = null; way = []; hint = null; }
-const WHY = { gone: name => `${name} has no pieces left`, blocked: name => `${name} has no move left`, repeated: () => 'The same position came up three times', quiet: () => 'Forty moves each with no jump and no man moved' };
 function over() {
-  const end = verdict(g); if (!end) return false; const { winner } = end, why = WHY[end.why](SIDES[g.turn]);
-  if (winner === null) finish(0, 'DRAW', why); else finish(g.two || winner === g.me ? 1 : -1, g.two ? `${SIDES[winner].toUpperCase()} WINS` : winner === g.me ? 'VICTORY' : 'DEFEAT', `${why}, after ${g.list.length} moves`); return true;
+  const end = verdict(g); if (!end) return false; const { winner } = end, why = say(end.why, { who: SIDES[g.turn] });
+  if (winner === null) finish(0, say('drawn'), why); else finish(g.two || winner === g.me ? 1 : -1, g.two ? winsTitle(winner) : say(winner === g.me ? 'victory' : 'defeat'), say('after', { why, n: g.list.length })); return true;
 }
 function commit(m) {
   const d = views.get(m.from), turn = g.turn, before = g.p.b[m.from]; let from = m.from; sel = hint = null; way = []; g.moves = []; views.delete(m.from);
@@ -48,10 +47,31 @@ function commit(m) {
       noise(0.05, 0.3, 1500 + n * 300); sound(170 + n * 40, 0.07, 'triangle', 110, 0.2); if (cap === undefined) return; const v = views.get(cap); views.delete(cap); shake = 0.12; sound(330 * 1.19 ** n, 0.12, 'triangle', 330 * 1.19 ** n, 0.12); flying.push({ v, from: v.position.clone(), to: new THREE.Vector3(...trayAt(1 - turn, g.out[1 - turn]++)), t: -0.02 * n });
     }); from = to;
   });
-  advance(g, m); views.set(from, d); if (Math.abs(g.p.b[from]) === 2 && Math.abs(before) === 1) step(0.35, k => { d.rotation.y = k * Math.PI * 2; d.position.y = Math.sin(k * Math.PI) * 0.5; if (k > 0.5) crownDisc(d); }, () => { d.rotation.y = 0; crownDisc(d); [660, 880, 1100].forEach((f, i) => setTimeout(() => sound(f, 0.16, 'triangle', f, 0.12), i * 70)); });
-  step(0, null, () => { nextTurn(); if (!over()) { keep(); if (g.moves[0].caps.length && mine() && !g.told) { g.told = true; herald('A jump must be taken', 1.8); } } });
+  tell(say(m.caps.length ? 'took' : 'moved', { who: SIDES[turn], from: square(m.from), to: square(last(m.path)), n: m.caps.length })); advance(g, m); views.set(from, d); if (Math.abs(g.p.b[from]) === 2 && Math.abs(before) === 1) step(0.35, k => { d.rotation.y = k * Math.PI * 2; d.position.y = Math.sin(k * Math.PI) * 0.5; if (k > 0.5) crownDisc(d); }, () => { d.rotation.y = 0; crownDisc(d); [660, 880, 1100].forEach((f, i) => setTimeout(() => sound(f, 0.16, 'triangle', f, 0.12), i * 70)); });
+  step(0, null, () => { nextTurn(); if (!over()) { keep(); if (g.moves[0].caps.length && mine() && !g.told) { g.told = true; herald(say('mustJump'), 1.8); } } });
 }
 let flying = [];
+// The squares as buttons for a screen reader, named as in chess, and what stands where.
+const square = i => 'abcdefgh'[i & 7] + (8 - (i >> 3)), pieceName = v => say(Math.abs(v) === 2 ? 'king' : 'man', { who: SIDES[v > 0 ? 0 : 1] });
+const standing = () => [$('turn').textContent, $('count').textContent, ...[1, -1].map(s => say('stand', { who: SIDES[s > 0 ? 0 : 1], list: [...g.p.b.keys()].filter(i => g.p.b[i] * s > 0).map(i => square(i) + (Math.abs(g.p.b[i]) === 2 ? ` (${say('kingShort')})` : '')).join(', ') }))].join('. ');
+function readOut(idle) {
+  const froms = new Set(g.moves.map(m => m.from)), lands = new Set(sel === null ? [] : open().flatMap(m => [m.path[way.length], last(m.path)]));
+  mirror(say('board'), g.p.b.map((v, i) => [square(i), v ? pieceName(v) : say('empty'), ...idle && i === sel ? [say('chosen')] : idle && lands.has(i) ? [say('canLand')] : idle && sel === null && froms.has(i) ? [say('canMove')] : []].join(', ')), at.r * 8 + at.c, i => { if (state !== 'playing' || !mine() || scenes.length || look) return; at = { r: i >> 3, c: i & 7 }; press(i); });
+}
+const resting = () => state === 'playing' && !moving;
+// After a game: the moves that cost most, one at a time, on the board as it stood.
+let look = null;
+function review() {
+  if (!g.list.length || waiting) return; const was = state, whole = g, who = g.two ? 0 : g.me; put_('over-best', say('reviewWait'));
+  ask({ review: g.list, who, lot: g.lot }, async list => { if (g !== whole || state !== was) return; if (!list.length) { put_('over-best', say('reviewNone')); tell(say('reviewNone')); return; } if (g.two) list = [...list]; put_('over-best', ''); look = { list, k: 0, whole, was }; show('playing'); turnTo(0); });
+}
+function turnTo(k) {
+  look.k = clamp(k, 0, look.list.length - 1); const { n, move, better, cost } = look.list[look.k]; g = replay(look.whole.list.slice(0, n), look.whole); layout(); nextTurn(); hint = better; sel = better.from; look.text = say('reviewMove', { k: look.k + 1, of: look.list.length, n: n + 1, from: square(move.from), to: square(last(move.path)), from2: square(better.from), to2: square(last(better.path)), cost: Math.round(cost * 100) }); tell(look.text); sound(420, 0.07, 'triangle', 520, 0.1);
+}
+function browse() {
+  if (wasPressed('left')) turnTo(look.k - 1); else if (wasPressed('right')) turnTo(look.k + 1); else if (wasPressed('action') || wasPressed('cancel') || wasClicked(0)) { if (wasPressed('cancel') || look.k === look.list.length - 1) { const { whole, was } = look; look = null; g = whole; layout(); nextTurn(); show(was); } else turnTo(look.k + 1); }
+}
+$('review').onclick = review; addEventListener('keydown', e => { if ((state === 'over' || state === 'won') && e.key.toLowerCase() === 'e' && !e.repeat && !e.ctrlKey && !e.metaKey) review(); });
 // Choosing a move: a piece, then where it lands. Only a jump that forks needs each landing pointed out.
 const from = i => g.moves.filter(m => m.from === i), open = () => sel === null ? [] : from(sel).filter(m => way.every((s, n) => m.path[n] === s));
 function press(i) {
@@ -60,27 +80,30 @@ function press(i) {
     if (ends.length === 1) return commit(ends[0]); if (nexts.length) { way.push(i); const left = open(), done = left.find(m => m.path.length === way.length); if (left.length === 1 || done) commit(done ?? left[0]); else sound(500, 0.05, 'triangle'); return; }
   }
   if (from(i).length) { sel = sel === i ? null : i; way = []; sound(520, 0.05, 'triangle', 640, 0.1); return; }
-  const own = g.p.b[i] * sideOf(g.turn) > 0; if (own) herald(g.moves[0]?.caps.length ? 'Another piece must jump' : 'That piece is blocked'); sel = null; way = []; sound(150, 0.09, 'triangle', 110, 0.12);
+  const own = g.p.b[i] * sideOf(g.turn) > 0; if (own) urge(say(g.moves[0]?.caps.length ? 'otherJumps' : 'blockedPiece')), herald(say(g.moves[0]?.caps.length ? 'otherJumps' : 'blockedPiece')); sel = null; way = []; sound(150, 0.09, 'triangle', 110, 0.12);
 }
-function undo() { const n = undoTo(g); if (n < 0) return void sound(150, 0.09, 'triangle', 110, 0.12); hush(); scenes = []; flying = []; g = replay(g.list.slice(0, n), { two: g.two, level: g.level, me: g.me, told: g.told }); layout(); nextTurn(); if (g.list.length) keep(); else saved.remove_('state'); sound(400, 0.1, 'triangle', 280, 0.12); }
+function undo() { const n = undoTo(g); if (n < 0) return void sound(150, 0.09, 'triangle', 110, 0.12); hush(); scenes = []; flying = []; g = replay(g.list.slice(0, n), { two: g.two, level: g.level, me: g.me, lot: g.lot, told: g.told }); layout(); nextTurn(); if (g.list.length) keep(); else saved.remove_('state'); sound(400, 0.1, 'triangle', 280, 0.12); }
 const think = (level, done) => ask({ p: g.p, level, seen: g.seen, seed: 1 + Math.floor(random() * 1e9) }, done);
 function askHint() { if (!mine() || scenes.length || waiting || answer) return; think(1, r => { hint = r.move; if (hint) { at = { r: hint.from >> 3, c: hint.from & 7 }; sel = hint.from; way = []; sound(880, 0.1, 'triangle', 990, 0.1); } }); }
 function update(dt) {
-  runScenes(dt); if (state !== 'playing') return; if (wasPressed('undo')) return undo(); hear(); if (scenes.length || state !== 'playing') return;
+  runScenes(dt); if (state !== 'playing') return; if (look) return browse(); if (wasPressed('info')) return urge(standing()); if (wasPressed('undo')) return undo(); hear(); if (scenes.length || state !== 'playing') return;
   if (!mine()) { if (!waiting && !answer) think(g.level, r => commit(g.moves.find(m => sameMove(m, r.move)) ?? g.moves[0])); return; }
   if (wasPressed('hint')) return askHint(); const s = flipped() ? -1 : 1, dc = (wasPressed('right') ? 1 : 0) - (wasPressed('left') ? 1 : 0), dr = (wasPressed('down') ? 1 : 0) - (wasPressed('up') ? 1 : 0);
   if (dc || dr) { at = { r: clamp(at.r + dr * s, 0, 7), c: clamp(at.c + dc * s, 0, 7) }; sound(300, 0.025, 'triangle', 300, 0.05); }
   const click = wasClicked(0); if (pointerMoved() || click) { const p = pickPlane(0.1); if (p) { board.worldToLocal(p); const c = Math.floor(p.x + 4), r = Math.floor(p.z + 4); if (r >= 0 && c >= 0 && r < 8 && c < 8) { at = { r, c }; if (click) press(r * 8 + c); } } }
   else if (wasPressed('action')) press(at.r * 8 + at.c); else if (wasPressed('cancel')) { sel = null; way = []; }
 }
+let heard = '';                            // whose turn was last read out
 function draw(dt) {
-  drawTable(dt); if (state !== 'paused') for (const f of flying) { f.t += dt * 2.2; const k = clamp(f.t, 0, 1), e = 1 - (1 - k) ** 2; f.v.position.lerpVectors(f.from, f.to, e); f.v.position.y += Math.sin(k * Math.PI) * 1.6; f.v.rotation.x = (1 - k) * k * 9; } flying = flying.filter(f => f.t < 1 || (f.v.rotation.x = 0, f.v.position.copy(f.to), false));
-  shadows(true); const playing = state === 'playing', idle = playing && mine() && !scenes.length, pulse = 0.5 + 0.5 * Math.sin(clock * 5); music(110, [0, 2, 3, 5, 7, 9, 10], false, playing || state === 'title');
+  if (state !== 'playing' && !scenes.length) hear();
+  drawTable(dt); moving = scenes.length > 0 || flying.length > 0 || moving === 1; if (state !== 'paused') for (const f of flying) { f.t += dt * 2.2; const k = clamp(f.t, 0, 1), e = 1 - (1 - k) ** 2; f.v.position.lerpVectors(f.from, f.to, e); f.v.position.y += Math.sin(k * Math.PI) * 1.6; f.v.rotation.x = (1 - k) * k * 9; } flying = flying.filter(f => f.t < 1 || (f.v.rotation.x = 0, f.v.position.copy(f.to), false));
+  shadows(moving || state !== 'playing' || sel !== null || look !== null || told === ''); const playing = state === 'playing', idle = playing && mine() && !scenes.length && !look, pulse = 0.5 + 0.5 * Math.sin(clock * 5); music(110, [0, 2, 3, 5, 7, 9, 10], false, playing || state === 'title');
   const froms = idle && sel === null ? [...new Set(g.moves.map(m => m.from))] : sel !== null ? [sel] : []; rings.forEach((m, n) => { m.visible = n < froms.length; if (m.visible) { m.position.set(X(froms[n] & 7), 0.004, Z(froms[n] >> 3)); m.scale.setScalar(sel === null ? 1 : 1.03 + 0.05 * pulse); } });
   const spots = idle ? [...new Set(open().flatMap(m => [m.path[way.length], last(m.path)]))].filter(s => s !== undefined && !way.includes(s)) : []; dots.forEach((m, n) => { m.visible = n < spots.length; if (m.visible) { m.position.set(X(spots[n] & 7), 0.01, Z(spots[n] >> 3)); m.scale.setScalar(hint && last(hint.path) === spots[n] ? 1.5 + 0.5 * pulse : 1); } });
-  const m = last(g.list); lastMarks.forEach((k, n) => { k.visible = !!m; if (m) { const i = n ? last(m.path) : m.from; k.position.set(X(i & 7), -0.025, Z(i >> 3)); } });
+  const m = look ? look.list[look.k].move : last(g.list); lastMarks.forEach((k, n) => { k.visible = !!m; if (m) { const i = n ? last(m.path) : m.from; k.position.set(X(i & 7), -0.025, Z(i >> 3)); } });
   squareMark.visible = idle; squareMark.position.x = damp(squareMark.position.x, X(at.c), 30, dt); squareMark.position.z = damp(squareMark.position.z, Z(at.r), 30, dt); if (sel !== null && views.get(sel) && !scenes.length) views.get(sel).position.y = damp(views.get(sel).position.y, 0.18, 18, dt); if (!scenes.length) for (const [i, v] of views) if (i !== sel) v.position.y = damp(v.position.y, 0, 18, dt);
   document.body.classList.toggle('playing', playing); if (heraldTimer > 0 && (heraldTimer -= dt) <= 0) $('herald').classList.remove('show');
-  const name = SIDES[g.turn], text = g.two ? `${name} to move` : mine() ? `Your move, ${name.toLowerCase()}` : `${name} is thinking`; if ($('turn').textContent !== text) $('turn').textContent = text; $('turn').dataset.side = g.turn;
-  const count = `Red ${12 - g.out[0]} · White ${12 - g.out[1]}`; if ($('count').textContent !== count) $('count').textContent = count; $('foe').textContent = g.two ? 'Two players' : ['Gentle', 'Even', 'Hard'][g.level]; $('tip').textContent = !idle ? '' : way.length || sel !== null ? 'Choose where it lands' : g.moves[0]?.caps.length ? 'You must jump' : 'Choose a piece';
+  const name = SIDES[g.turn], text = look ? say('reviewing') : say(g.two ? 'turnOf' : mine() ? 'yourTurn' : 'thinks', { who: name }); put_('turn', text); if (!playing) heard = ''; else if (heard !== text) { heard = text; tell(text); } $('turn').dataset.side = g.turn;
+  put_('count', say('left', { a: SIDES[0], x: 12 - g.out[0], b: SIDES[1], y: 12 - g.out[1] })); put_('foe', g.two ? say('twoPlayers') : LEVEL_NAMES[g.level]); put_('tip', look ? `${look.text} · ← → X` : !idle ? '' : say(way.length || sel !== null ? 'tipLand' : g.moves[0]?.caps.length ? 'tipJump' : 'tipPiece')); $('hint').disabled = $('undo').disabled = !!look; $('review').hidden = !g.list.length;
+  const now = [g.list.length, sel, way.length, at.r, at.c, idle].join(); if (now !== told) { told = now; readOut(idle); }
 }
