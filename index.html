@@ -292,72 +292,147 @@ const $ = id => document.getElementById(id);
 let state = 'title', score = 0, best = saved.get('best', null), shake = 0;
 let _helpFrom = 'title';
 
-// ---- Rules and the computer player ---------------------------------------------------------------
-// Everything in here is self-contained, so the same code runs on the page and in the thinker's own thread.
-// A board is 64 numbers: 1 a man, 2 a king, negative for the other side. Side 1 starts at the bottom and moves first.
-function checkersCore() {
+// The rules of checkers and its computer player. No drawing in here, so all of it can be tested.
+// build.mjs puts this file into index.html without the word `export`.
+
+// Self-contained: the page also hands this function's own text to the thread the computer thinks in.
+// A board is 64 numbers: 1 a man, 2 a king, negative for the other side. Side 1 starts at the
+// bottom and moves first. A move is { from, path: squares landed on, caps: squares jumped }.
+function checkersCore(now = Date.now) {
   const UP = [[-1, -1], [-1, 1]], DOWN = [[1, -1], [1, 1]], ALL = [...UP, ...DOWN];
-  const start = () => ({ side: 1, b: Array.from({ length: 64 }, (_, i) => { const r = i >> 3, c = i & 7; return (r + c) % 2 === 0 ? 0 : r < 3 ? -1 : r > 4 ? 1 : 0; }) });
-  const ways = piece => Math.abs(piece) === 2 ? ALL : piece > 0 ? UP : DOWN;
-  // Every legal move: { from, path: squares landed on, caps: squares jumped }. If anything can jump, something must.
-  function moves({ b, side }) {
-    const jumps = [], steps = [];
-    for (let i = 0; i < 64; i++) {
-      const piece = b[i]; if (piece * side <= 0) continue; const r = i >> 3, c = i & 7;
-      const hop = (r, c, path, caps) => {
-        let more = false;
-        for (const [dr, dc] of ways(piece)) {
-          const mr = r + dr, mc = c + dc, tr = r + 2 * dr, tc = c + 2 * dc; if (tr < 0 || tc < 0 || tr > 7 || tc > 7) continue;
-          const mid = mr * 8 + mc, to = tr * 8 + tc; if (b[mid] * side >= 0 || caps.includes(mid) || (b[to] && to !== i)) continue;
-          more = true; const crowned = Math.abs(piece) === 1 && tr === (side > 0 ? 0 : 7);
-          if (crowned) jumps.push({ from: i, path: [...path, to], caps: [...caps, mid] }); else hop(tr, tc, [...path, to], [...caps, mid]);
-        }
-        if (!more && caps.length) jumps.push({ from: i, path, caps });
-      };
-      hop(r, c, [], []);
-      if (!jumps.length) for (const [dr, dc] of ways(piece)) { const tr = r + dr, tc = c + dc; if (tr >= 0 && tc >= 0 && tr < 8 && tc < 8 && !b[tr * 8 + tc]) steps.push({ from: i, path: [tr * 8 + tc], caps: [] }); }
-    }
-    return jumps.length ? jumps : steps;
+  const LEVELS = [{ depth: 2, ms: 300, noise: 45 }, { depth: 5, ms: 700, noise: 8 }, { depth: 40, ms: 1600, noise: 1 }];
+  const on = (r, c) => r >= 0 && c >= 0 && r < 8 && c < 8;
+  const isKing = piece => Math.abs(piece) === 2;
+  const farRow = side => side === 1 ? 0 : 7;
+  const ways = piece => isKing(piece) ? ALL : piece === 1 ? UP : DOWN;
+  const key = p => p.b.join('') + p.side;
+
+  function start() {
+    const b = Array(64).fill(0);
+    for (const i of b.keys()) if (((i >> 3) ^ i) & 1) b[i] = i < 24 ? -1 : i > 39 ? 1 : 0;
+    return { side: 1, b };
+  }
+
+  // Every jump from square i, each followed until it can go no further. A man jumps only forward, so the far row always stops him.
+  function jumpsFrom({ b, side }, i) {
+    const found = [], piece = b[i];
+    const hop = (at, path, caps) => {
+      let more = false;
+      for (const [dr, dc] of ways(piece)) {
+        const r = (at >> 3) + dr + dr, c = (at & 7) + dc + dc, over = at + dr * 8 + dc, to = r * 8 + c;
+        if (!on(r, c) || Math.sign(b[over]) !== -side || caps.includes(over) || (b[to] && to !== i)) continue;
+        more = true;
+        hop(to, [...path, to], [...caps, over]);
+      }
+      if (!more && caps.length) found.push({ from: i, path, caps });
+    };
+    hop(i, [], []);
+    return found;
+  }
+  function stepsFrom({ b }, i) {
+    return ways(b[i]).map(([dr, dc]) => [(i >> 3) + dr, (i & 7) + dc])
+      .filter(([r, c]) => on(r, c) && !b[r * 8 + c])
+      .map(([r, c]) => ({ from: i, path: [r * 8 + c], caps: [] }));
+  }
+  // Every legal move. If anything can jump, something must.
+  function moves(p) {
+    const mine = [...p.b.keys()].filter(i => Math.sign(p.b[i]) === p.side), jumps = mine.flatMap(i => jumpsFrom(p, i));
+    return jumps.length ? jumps : mine.flatMap(i => stepsFrom(p, i));
   }
   function play({ b, side }, m) {
-    const n = b.slice(), to = m.path[m.path.length - 1]; let piece = n[m.from]; n[m.from] = 0; for (const c of m.caps) n[c] = 0;
-    if (Math.abs(piece) === 1 && to >> 3 === (side > 0 ? 0 : 7)) piece *= 2; n[to] = piece; return { b: n, side: -side };
+    const n = b.slice(), to = m.path.at(-1), piece = n[m.from];
+    n[m.from] = 0;
+    for (const c of m.caps) n[c] = 0;
+    n[to] = to >> 3 === farRow(side) ? side + side : piece;
+    return { b: n, side: -side };
   }
-  const key = p => p.b.join('') + p.side;
+
+  // How good a position is for the side to move, in hundredths of a man.
   function worth({ b, side }) {
-    let sum = 0, mine = 0, theirs = 0;
-    for (let i = 0; i < 64; i++) {
-      const p = b[i]; if (!p) continue; const s = p > 0 ? 1 : -1, r = i >> 3, c = i & 7, king = p * s === 2, along = s > 0 ? 7 - r : r;
-      let v = king ? 160 : 100 + along * 3 + (along === 0 ? 9 : 0); if (c > 1 && c < 6 && r > 1 && r < 6) v += king ? 8 : 4; if (king && (r === 0 || r === 7) && (c === 0 || c === 7)) v -= 8;
-      sum += s * v; if (s === side) mine++; else theirs++;
-    }
-    const lead = sum * side; return lead + Math.sign(lead) * Math.max(0, 14 - mine - theirs) * Math.min(4, Math.abs(lead) / 60);   // ahead: trade down
+    let lead = 0, count = 0;
+    b.forEach((piece, i) => {
+      if (!piece) return;
+      const s = Math.sign(piece) === side ? 1 : -1, r = i >> 3, c = i & 7, middle = c > 1 && c < 6 && r > 1 && r < 6;
+      count++;
+      if (isKing(piece)) lead += s * (160 + (middle ? 8 : 0) - (i === 7 || i === 56 ? 8 : 0));      // a king in a corner is stuck
+      else { const along = piece === 1 ? 7 - r : r; lead += s * (100 + along * 3 + (along ? 0 : 9) + (middle ? 4 : 0)); }   // the back row guards against kings
+    });
+    return lead + Math.sign(lead) * Math.max(0, 14 - count) * Math.min(4, Math.abs(lead) / 60);      // ahead: trade down
   }
-  const LEVELS = [{ depth: 2, ms: 300, noise: 45 }, { depth: 5, ms: 700, noise: 8 }, { depth: 40, ms: 1600, noise: 1 }];
-  function think(p, level, seen = [], seed = 1) {
-    const { depth, ms, noise } = LEVELS[level], end = Date.now() + ms, past = new Map(); for (const k of seen) past.set(k, (past.get(k) ?? 0) + 1);
-    let s = seed >>> 0, count = 0; const random = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
-    const late = {};
+
+  // The computer's move. It looks one move deeper at a time until its depth or its time runs out.
+  // seen: keys of positions already played, which it avoids repeating. seed: makes its slips repeatable.
+  function think(p, level, seen, seed) {
+    const { depth, ms, noise } = LEVELS[level], end = now() + ms;
+    let s = seed, count = 0, late = false;
+    const random = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
     function search(p, d, a, z, ply) {
-      if ((++count & 255) === 0 && Date.now() > end) throw late;
-      const list = moves(p); if (!list.length) return -10000 + ply; if (d <= 0 && !list[0].caps.length) return worth(p); if (ply > 40) return worth(p);
-      if (list[0].caps.length) list.sort((x, y) => y.caps.length - x.caps.length);
-      for (const m of list) { const v = -search(play(p, m), d - 1, -z, -a, ply + 1); if (v >= z) return v; if (v > a) a = v; }
+      if (++count % 256 === 0 && now() > end) late = true;
+      if (late) return 0;
+      const list = moves(p);
+      if (!list.length) return ply - 10000;
+      if (d <= 0 && !list[0].caps.length) return worth(p);
+      list.sort((x, y) => y.caps.length - x.caps.length);
+      for (const m of list) { const v = -search(play(p, m), d - 1, -z, -a, ply + 1); if (v >= z) return v; a = Math.max(a, v); }
       return a;
     }
-    let root = moves(p).map(m => ({ m, v: 0, bias: (random() - 0.5) * 2 * noise })), best = root[0], reached = 0; if (root.length < 2) return { move: best?.m ?? null, depth: 0, score: 0 };
-    try {
-      for (let d = 1; d <= depth; d++) {
-        let a = -Infinity, top = null; const next = [];
-        for (const e of root) { const n = play(p, e.m), v = ((past.get(key(n)) ?? 0) > 0 ? -search(n, d - 1, -Infinity, Infinity, 1) * 0.2 : -search(n, d - 1, -Infinity, -(a - 2 * noise), 1)) + e.bias; next.push({ ...e, v }); if (v > a) { a = v; top = e; } }
-        root = next.sort((x, y) => y.v - x.v); best = root[0]; reached = d; if (Math.abs(a) > 9000) break;
+    let root = moves(p).map(m => ({ m, v: 0, bias: (random() - 0.5) * 2 * noise })), reached = 0;
+    if (root.length < 2) return { move: root[0]?.m ?? null, depth: 0, score: 0, count };
+    for (let d = 1; d <= depth; d++) {
+      let a = -Infinity;
+      const next = [];
+      for (const { m, bias } of root) {
+        const n = play(p, m), again = seen.includes(key(n));
+        const v = (again ? -search(n, d - 1, -Infinity, Infinity, 1) * 0.2 : -search(n, d - 1, -Infinity, 2 * noise - a, 1)) + bias;
+        next.push({ m, bias, v });
+        a = Math.max(a, v);
       }
-    } catch (error) { if (error !== late) throw error; }
-    return { move: best.m, depth: reached, score: Math.round(best.v), count };
+      if (late) break;
+      root = next.sort((x, y) => y.v - x.v);
+      reached = d;
+      if (Math.round(a / 10000)) break;                    // won or lost for certain
+    }
+    return { move: root[0].m, depth: reached, score: Math.round(root[0].v), count };
   }
   return { start, moves, play, key, think, worth };
 }
 
+// A game is its list of moves; everything else follows from playing them through. turn is 0 for red, 1 for white.
+function checkersGame(core) {
+  const sameMove = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  function replay(list, meta) {
+    const p = core.start(), n = { ...meta, list: [], p, seen: [core.key(p)], quiet: 0, turn: 0 };
+    for (const m of list) advance(n, m);
+    return n;
+  }
+  function advance(n, m) {
+    n.quiet = m.caps.length || Math.abs(n.p.b[m.from]) === 1 ? 0 : n.quiet + 1;
+    n.p = core.play(n.p, m);
+    n.seen.push(core.key(n.p));
+    n.list.push(m);
+    n.turn = 1 - n.turn;
+  }
+  const meta = ({ two, level, me }) => ({ two: two ? 1 : 0, level: [0, 1, 2].includes(level) ? level : 1, me: me ? 1 : 0 });
+  // A saved game, checked move by move, or null if it isn't one worth going back to.
+  function restore(saved) {
+    if (!Array.isArray(saved?.list) || !saved.list.length) return null;
+    const n = replay([], meta(saved));
+    for (const m of saved.list) { if (!core.moves(n.p).some(k => sameMove(k, m))) return null; advance(n, m); }
+    return n;
+  }
+  // How the game has ended: { winner: 0, 1 or null for a draw, why }, or null while it goes on.
+  function verdict(n) {
+    if (!core.moves(n.p).length) return { winner: 1 - n.turn, why: n.p.b.some(v => Math.sign(v) === n.p.side) ? 'blocked' : 'gone' };
+    if (n.seen.filter(k => k === n.seen.at(-1)).length > 2) return { winner: null, why: 'repeated' };
+    return n.quiet > 79 ? { winner: null, why: 'quiet' } : null;
+  }
+  // How many moves are left after taking one back: against the computer, back to the player's own turn. -1 if there is nothing to take back.
+  function undoTo(n) {
+    const back = n.list.length - 1;
+    return n.two || back % 2 === n.me ? back : back - 1 < 0 ? -1 : back - 1;
+  }
+  return { replay, advance, restore, verdict, undoTo, sameMove };
+}
 
 // ---- Glow, music and slow motion -----------------------------------------------------------------
 let composer = null, slow = 0;
@@ -405,9 +480,8 @@ function fuse(group, keep = new Set()) {
   for (const c of gone) c.removeFromParent(); group.add(...made); return group;
 }
 const scrap = group => { scene.remove(group); group.traverse(o => { if (o.userData.fused) o.geometry.dispose(); }); };
-
+// The words and settings this game gives the shared table.
 const START = {}, SIDES = ['Red', 'White'], LEVEL_SAYS = ['Looks a move ahead, and slips now and then', 'Sees short combinations coming', 'Thinks as deep as it can in the time it has'];
-
 // ---- The table, the thinker and the screens, shared by the board games ----------------------------
 const { clamp, damp } = THREE.MathUtils, DARK = PALETTE.mode !== 'light';
 const mix = (a, b, t) => new THREE.Color(a).lerp(new THREE.Color(b), t);
@@ -473,7 +547,6 @@ let heraldTimer = 0; function herald(text, seconds = 1.4) { $('herald').textCont
 const lastPointer = new THREE.Vector2(); const pointerMoved = () => { if (lastPointer.equals(pointer)) return false; lastPointer.copy(pointer); return true; };
 addEventListener('keydown', e => { if (state === 'paused' && e.key.toLowerCase() === 'r' && !e.repeat && !e.ctrlKey && !e.metaKey) resign(); }); 
 function resign() { show('playing'); hush(); scenes = []; layout(); const loser = g.two ? g.turn : g.me, name = SIDES[loser]; finish(g.two ? 1 : -1, g.two ? `${SIDES[1 - loser].toUpperCase()} WINS` : 'YOU RESIGNED', `${name} resigned`); }
-
 // ---- Checkers ------------------------------------------------------------------------------------
 const tallyKey = () => `${opt.level}`, showExtra = () => {}, extraInput = () => false;
 const core = checkersCore(), sideOf = turn => turn ? -1 : 1; function work(job) { return core.think(job.p, job.brief ? Math.min(job.level, 1) : job.level, job.seen, job.seed); }
@@ -504,21 +577,17 @@ function layout() {
   const out = [12, 12]; g.p.b.forEach((piece, i) => { if (!piece) return; const d = disc(piece); d.userData.piece = true; d.position.set(X(i & 7), 0, Z(i >> 3)); board.add(d); views.set(i, d); out[piece > 0 ? 0 : 1]--; });
   g.out = out; out.forEach((n, side) => { for (let k = 0; k < n; k++) { const d = disc(side ? -1 : 1); d.userData.piece = true; d.position.set(...trayAt(side, k)); board.add(d); } });
 }
-function replay(list, meta) {
-  const n = { ...meta, list: [], p: core.start(), seen: [], quiet: 0, turn: 0 }; n.seen.push(core.key(n.p)); for (const m of list) advance(n, m); return n;
-}
-function advance(n, m) { n.quiet = m.caps.length || Math.abs(n.p.b[m.from]) === 1 ? 0 : n.quiet + 1; n.p = core.play(n.p, m); n.seen.push(core.key(n.p)); n.list.push(m); n.turn = 1 - n.turn; }
-const same = (a, b) => a.from === b.from && a.path.join() === b.path.join() && a.caps.join() === b.caps.join();
-function goodSave(s) { try { if (!s || !Array.isArray(s.list) || !s.list.length) return null; let p = core.start(); for (const m of s.list) { if (!core.moves(p).some(k => same(k, m))) return null; p = core.play(p, m); } return replay(s.list, { two: s.two ? 1 : 0, level: clamp(s.level | 0, 0, 2), me: s.me ? 1 : 0 }); } catch { return null; } }
+const { replay, advance, restore: goodSave, verdict, undoTo, sameMove } = checkersGame(core);
 const keep = () => { if (!FIXED_SEED) saved.set('state', { list: g.list, two: g.two, level: g.level, me: g.me }); };
 function reset() {
   hush(); scenes = []; const old = savedGame(); g = (!fresh && old) || replay([], { two: opt.two, level: opt.level, me: opt.side }); fresh = false; score = 0; sel = hint = null; way = []; at = { r: 5, c: 2 }; if (flipped()) at = { r: 2, c: 5 }; lastPointer.copy(pointer); layout(); showChoices(old); nextTurn();
 }
 const mine = () => g.two || g.turn === g.me;
 function nextTurn() { g.moves = core.moves(g.p); sel = null; way = []; hint = null; }
+const WHY = { gone: name => `${name} has no pieces left`, blocked: name => `${name} has no move left`, repeated: () => 'The same position came up three times', quiet: () => 'Forty moves each with no jump and no man moved' };
 function over() {
-  const winner = 1 - g.turn; if (!g.moves.length) { const why = g.p.b.some(v => v * sideOf(g.turn) > 0) ? `${SIDES[g.turn]} has no move left` : `${SIDES[g.turn]} has no pieces left`; finish(g.two || winner === g.me ? 1 : -1, g.two ? `${SIDES[winner].toUpperCase()} WINS` : winner === g.me ? 'VICTORY' : 'DEFEAT', `${why}, after ${g.list.length} moves`); return true; }
-  if (g.seen.filter(k => k === last(g.seen)).length >= 3) { finish(0, 'DRAW', 'The same position came up three times'); return true; } if (g.quiet >= 80) { finish(0, 'DRAW', 'Forty moves each with no jump and no man moved'); return true; } return false;
+  const end = verdict(g); if (!end) return false; const { winner } = end, why = WHY[end.why](SIDES[g.turn]);
+  if (winner === null) finish(0, 'DRAW', why); else finish(g.two || winner === g.me ? 1 : -1, g.two ? `${SIDES[winner].toUpperCase()} WINS` : winner === g.me ? 'VICTORY' : 'DEFEAT', `${why}, after ${g.list.length} moves`); return true;
 }
 function commit(m) {
   const d = views.get(m.from), turn = g.turn, before = g.p.b[m.from]; let from = m.from; sel = hint = null; way = []; g.moves = []; views.delete(m.from);
@@ -542,12 +611,12 @@ function press(i) {
   if (from(i).length) { sel = sel === i ? null : i; way = []; sound(520, 0.05, 'triangle', 640, 0.1); return; }
   const own = g.p.b[i] * sideOf(g.turn) > 0; if (own) herald(g.moves[0]?.caps.length ? 'Another piece must jump' : 'That piece is blocked'); sel = null; way = []; sound(150, 0.09, 'triangle', 110, 0.12);
 }
-function undo() { if (!g.list.length || (!g.two && g.list.length < 2 && g.me === 1)) return void sound(150, 0.09, 'triangle', 110, 0.12); hush(); scenes = []; flying = []; let n = g.list.length - 1; if (!g.two) while (n > 0 && n % 2 !== g.me) n--; g = replay(g.list.slice(0, n), { two: g.two, level: g.level, me: g.me, told: g.told }); layout(); nextTurn(); if (g.list.length) keep(); else saved.remove_('state'); sound(400, 0.1, 'triangle', 280, 0.12); }
+function undo() { const n = undoTo(g); if (n < 0) return void sound(150, 0.09, 'triangle', 110, 0.12); hush(); scenes = []; flying = []; g = replay(g.list.slice(0, n), { two: g.two, level: g.level, me: g.me, told: g.told }); layout(); nextTurn(); if (g.list.length) keep(); else saved.remove_('state'); sound(400, 0.1, 'triangle', 280, 0.12); }
 const think = (level, done) => ask({ p: g.p, level, seen: g.seen, seed: 1 + Math.floor(random() * 1e9) }, done);
 function askHint() { if (!mine() || scenes.length || waiting || answer) return; think(1, r => { hint = r.move; if (hint) { at = { r: hint.from >> 3, c: hint.from & 7 }; sel = hint.from; way = []; sound(880, 0.1, 'triangle', 990, 0.1); } }); }
 function update(dt) {
   runScenes(dt); if (state !== 'playing') return; if (wasPressed('undo')) return undo(); hear(); if (scenes.length || state !== 'playing') return;
-  if (!mine()) { if (!waiting && !answer) think(g.level, r => commit(g.moves.find(m => same(m, r.move)) ?? g.moves[0])); return; }
+  if (!mine()) { if (!waiting && !answer) think(g.level, r => commit(g.moves.find(m => sameMove(m, r.move)) ?? g.moves[0])); return; }
   if (wasPressed('hint')) return askHint(); const s = flipped() ? -1 : 1, dc = (wasPressed('right') ? 1 : 0) - (wasPressed('left') ? 1 : 0), dr = (wasPressed('down') ? 1 : 0) - (wasPressed('up') ? 1 : 0);
   if (dc || dr) { at = { r: clamp(at.r + dr * s, 0, 7), c: clamp(at.c + dc * s, 0, 7) }; sound(300, 0.025, 'triangle', 300, 0.05); }
   const click = wasClicked(0); if (pointerMoved() || click) { const p = pickPlane(0.1); if (p) { board.worldToLocal(p); const c = Math.floor(p.x + 4), r = Math.floor(p.z + 4); if (r >= 0 && c >= 0 && r < 8 && c < 8) { at = { r, c }; if (click) press(r * 8 + c); } } }
@@ -564,7 +633,6 @@ function draw(dt) {
   const name = SIDES[g.turn], text = g.two ? `${name} to move` : mine() ? `Your move, ${name.toLowerCase()}` : `${name} is thinking`; if ($('turn').textContent !== text) $('turn').textContent = text; $('turn').dataset.side = g.turn;
   const count = `Red ${12 - g.out[0]} · White ${12 - g.out[1]}`; if ($('count').textContent !== count) $('count').textContent = count; $('foe').textContent = g.two ? 'Two players' : ['Gentle', 'Even', 'Hard'][g.level]; $('tip').textContent = !idle ? '' : way.length || sel !== null ? 'Choose where it lands' : g.moves[0]?.caps.length ? 'You must jump' : 'Choose a piece';
 }
-
 // =============================================================================
 // THE FRAME, PART TWO: screens, rounds and the loop. Keep it.
 // =============================================================================

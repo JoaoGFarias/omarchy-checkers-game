@@ -21,3 +21,11 @@ Classic checkers for [Omarchy](https://omarchy.org) Game Vibes, against the comp
 | M | Sound on or off |
 
 One HTML file drawn with three.js, with nothing to download. It follows your Omarchy theme.
+
+## Working on it
+
+Change the parts in `src/`, then run `npm run build` to put them together into `index.html`. There is nothing to install.
+
+- `npm test` runs the unit tests and checks that `index.html` is up to date.
+- `npm run coverage` and `npm run mutation` hold the rules and the computer player, in `src/rules.js`, to 100% coverage and a 100% mutation score.
+- `npm run browser` plays the game in a headless browser.
