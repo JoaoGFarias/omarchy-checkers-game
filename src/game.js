@@ -1,7 +1,13 @@
 // ---- Checkers ------------------------------------------------------------------------------------
 const SIDE_CSS = [PALETTE.red, '#' + PALE.getHexString()], tallyKey = () => `${opt.level}`, showExtra = () => goodRow('openings', [say('usual'), say('byLot')], opt.lot, n => choose('lot', n)), extraInput = key => key === 'b' && (choose('lot', 1 - opt.lot), true);
-const core = checkersCore(), sideOf = turn => turn ? -1 : 1; function work(job) { return job.review ? core.review(job.review, job.who, job.lot) : core.think(job.p, job.brief ? Math.min(job.level, 1) : job.level, job.seen, job.seed); }
-const threadSource = () => `${checkersCore}\nconst core = checkersCore();\n${work}`;
+// The two best levels of play: the plain search, and for Master and hints the fast one with what it has learned.
+const core = checkersCore(), sideOf = turn => turn ? -1 : 1, LEARNED = '@file mind.bin'; let mind = null;
+function work(job) {
+  if (job.review) return core.review(job.review, job.who, job.lot);
+  if (job.level === 3) { mind ??= checkersMind(core, mindNumbers(Uint8Array.from(atob(LEARNED), c => c.charCodeAt(0)))); const { move, depth, count } = mind.think(job.p, { ms: job.brief ? 120 : job.ms ?? 1600, seen: job.seen, ...(job.seen.length < 8 && !job.ms ? { luck: job.seed / 1e9 % 1 } : {}) }); return { move, depth, runs: count }; }
+  return core.think(job.p, job.brief ? Math.min(job.level, 1) : job.level, job.seen, job.seed);
+}
+const threadSource = () => `${checkersCore}\n${checkersMind}\n${mindNumbers}\nconst core = checkersCore(), LEARNED = '${LEARNED}'; let mind = null;\n${work}`;
 let g = null, views = new Map(), at = { r: 5, c: 2 }, sel = null, way = [], hint = null, board, discs, crown, squareMark, rings = [], dots = [], lastMarks = [], M2, moving = true, told = '';
 const X = c => c - 3.5, Z = r => r - 3.5, flipped = () => !g.two && g.me === 1, last = a => a[a.length - 1];
 function buildDisc() {
@@ -83,8 +89,8 @@ function press(i) {
   const own = g.p.b[i] * sideOf(g.turn) > 0; if (own) urge(say(g.moves[0]?.caps.length ? 'otherJumps' : 'blockedPiece')), herald(say(g.moves[0]?.caps.length ? 'otherJumps' : 'blockedPiece')); sel = null; way = []; sound(150, 0.09, 'triangle', 110, 0.12);
 }
 function undo() { const n = undoTo(g); if (n < 0) return void sound(150, 0.09, 'triangle', 110, 0.12); hush(); scenes = []; flying = []; g = replay(g.list.slice(0, n), { two: g.two, level: g.level, me: g.me, lot: g.lot, told: g.told }); layout(); nextTurn(); if (g.list.length) keep(); else saved.remove_('state'); sound(400, 0.1, 'triangle', 280, 0.12); }
-const think = (level, done) => ask({ p: g.p, level, seen: g.seen, seed: 1 + Math.floor(random() * 1e9) }, done);
-function askHint() { if (!mine() || scenes.length || waiting || answer) return; think(1, r => { hint = r.move; if (hint) { at = { r: hint.from >> 3, c: hint.from & 7 }; sel = hint.from; way = []; sound(880, 0.1, 'triangle', 990, 0.1); } }); }
+const think = (level, done, ms) => ask({ p: g.p, level, ms, seen: g.seen, seed: 1 + Math.floor(random() * 1e9) }, done);
+function askHint() { if (!mine() || scenes.length || waiting || answer) return; think(3, r => { hint = r.move; if (hint) { at = { r: hint.from >> 3, c: hint.from & 7 }; sel = hint.from; way = []; sound(880, 0.1, 'triangle', 990, 0.1); } }, 500); }
 function update(dt) {
   runScenes(dt); if (state !== 'playing') return; if (look) return browse(); if (wasPressed('info')) return urge(standing()); if (wasPressed('undo')) return undo(); hear(); if (scenes.length || state !== 'playing') return;
   if (!mine()) { if (!waiting && !answer) think(g.level, r => commit(g.moves.find(m => sameMove(m, r.move)) ?? g.moves[0])); return; }

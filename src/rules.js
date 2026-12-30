@@ -166,7 +166,7 @@ export function checkersGame(core) {
     n.turn = 1 - n.turn;
   }
   // lot: how many of the first moves were drawn by lot, and so can't be taken back.
-  const meta = ({ two, level, me, lot }) => ({ two: two ? 1 : 0, level: [0, 1, 2].includes(level) ? level : 1, me: me ? 1 : 0, lot: lot ? 3 : 0 });
+  const meta = ({ two, level, me, lot }) => ({ two: two ? 1 : 0, level: [0, 1, 2, 3].includes(level) ? level : 1, me: me ? 1 : 0, lot: lot ? 3 : 0 });
   // A saved game, checked move by move, or null if it isn't one worth going back to.
   function restore(saved) {
     if (!Array.isArray(saved?.list) || !saved.list.length) return null;

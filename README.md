@@ -4,12 +4,20 @@ Classic checkers for [Omarchy](https://omarchy.org) Game Vibes, against the comp
 
 ![A king about to jump](screenshot.png)
 
-- Three levels. The computer thinks in the background, so the board never stutters.
+- Four levels. The computer thinks in the background, so the board never stutters. Master, and the hints, use a faster engine that learned to judge positions from games against itself: given the same time it won 79 of 96 games against Hard, drew 16 and lost 1. `scripts/train.mjs` is how it learned.
 - After a game, a review shows the moves that cost you most, and what was better.
 - Start from the usual position, or from three opening moves drawn by lot that leave the game even.
 - American rules: men move and jump forward, kings both ways, and a jump must be taken.
 - Hints, undo, and a saved game that waits for you.
 - A draw is called when a position comes up three times, or after forty moves each with no jump and no man moved.
+
+## Install
+
+```bash
+omarchy games vibes install https://github.com/JoaoGFarias/omarchy-checkers-game.git
+```
+
+It then appears in Game Vibes as **Checkers**. To remove it: `omarchy games vibes remove checkers`.
 
 ## Play
 
@@ -26,6 +34,8 @@ Classic checkers for [Omarchy](https://omarchy.org) Game Vibes, against the comp
 | O | Options, when paused or on the title |
 | Esc or P | Pause, resume, or go back to the list |
 | M | Sound on or off |
+
+With a gamepad, the stick or the cross stands for the arrows. A picks and moves, B lets go, X suggests, Y takes back, the left trigger reads out, Start pauses.
 
 One HTML file drawn with three.js, with nothing to download. It follows your Omarchy theme.
 
@@ -44,3 +54,9 @@ Change the parts in `src/`, then run `npm run build` to put them together into `
 - `npm run coverage` and `npm run mutation` hold the rules and the computer player in `src/rules.js`, and what all these games share in `src/shared/kit.js`, to 100% coverage and a 100% mutation score.
 - All texts are in `src/words.js` and `src/shared/words.js`, one block for each language.
 - `npm run browser` plays the game in a headless browser.
+
+## Notes
+
+It makes no network requests. Built with Claude Code.
+
+Licensed under the [WTFPL](LICENSE).

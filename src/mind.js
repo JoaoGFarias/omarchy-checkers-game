@@ -1,0 +1,189 @@
+// The strongest checkers player: a fast search over the 32 dark squares, and a judgement of positions learned from
+// games it played against itself. Self-contained, like checkersCore: its text is also handed to the thread it thinks in.
+// learned: the numbers train.mjs found, or null to judge by the pieces alone.
+export function checkersMind(core, learned, now = Date.now) {
+  // Squares count from 0 at the top left. NEXT[s * 4 + way] is the square beside s, or -1: ways 0 and 1 lead up, 2 and 3 down.
+  const NEXT = new Int8Array(128).fill(-1), full = s => (s >> 2) * 8 + (s & 3) * 2 + (s >> 2 & 1 ? 0 : 1), small = i => i >> 1;
+  const SQUARES = Array.from({ length: 32 }, (_, s) => s);
+  for (const s of SQUARES) [[-1, -1], [-1, 1], [1, -1], [1, 1]].forEach(([dr, dc], way) => { const r = (s >> 2) + dr, c = (full(s) & 7) + dc; if (r < 8 && c >= 0 && c < 8) NEXT[s * 4 + way] = small(r * 8 + c); });       // above the board it comes out below 0 too
+
+  // Shapes: eight squares each, four rows of two or two rows of four. A shape's number says which of its squares hold men, in threes.
+  const SHAPES = [], IN = Array.from({ length: 32 }, () => []);
+  for (const r of [0, 2, 4]) for (const c of [0, 1, 2]) SHAPES.push([0, 1, 2, 3].flatMap(k => [(r + k) * 4 + c, (r + k) * 4 + c + 1]));
+  for (let r = 0; r < 7; r++) SHAPES.push([0, 1, 2, 3, 4, 5, 6, 7].map(k => r * 4 + k));
+  SHAPES.forEach((shape, n) => shape.forEach((s, k) => IN[s].push([n, 3 ** k])));
+  const EACH = 6561, KINGS = SHAPES.length * EACH, EXTRA = KINGS + 32, COUNT = EXTRA + 4;
+  const seenIn = IN.map(list => Int32Array.from(list.flat()));
+
+  const b = new Int8Array(32), shape = new Int32Array(SHAPES.length), left = new Int32Array(5);       // left[2 + piece]: how many there are
+  let hashA = 0, hashB = 0, kings = 0;
+  let r_ = 0x2545f491; const rnd = () => { r_ ^= r_ << 13; r_ ^= r_ >>> 17; r_ ^= r_ << 5; return r_ | 0; };
+  const ZA = Int32Array.from({ length: 32 * 5 }, rnd), ZB = Int32Array.from({ length: 32 * 5 }, rnd), TURN = rnd();
+  function set(s, piece) {
+    const was = b[s], digit = (piece === 1 ? 1 : piece === -1 ? 2 : 0) - (was === 1 ? 1 : was === -1 ? 2 : 0);
+    // Stryker disable next-line ConditionalExpression: adding nothing only takes longer
+    if (digit) { const list = seenIn[s]; for (let k = list.length; k;) { k -= 2; shape[list[k]] += digit * list[k + 1]; } }
+    if (was) { hashA ^= ZA[s * 5 + was + 2]; hashB ^= ZB[s * 5 + was + 2]; left[was + 2]--; }
+    if (piece) { hashA ^= ZA[s * 5 + piece + 2]; hashB ^= ZB[s * 5 + piece + 2]; left[piece + 2]++; }
+    if (learned) { if (was === 2) kings -= learned[KINGS + s]; else if (was === -2) kings += learned[KINGS + 31 - s]; if (piece === 2) kings += learned[KINGS + s]; else if (piece === -2) kings -= learned[KINGS + 31 - s]; }
+    b[s] = piece;
+  }
+  function load({ b: from }) { for (const s of SQUARES) set(s, from[full(s)]); }
+
+  // How good the position is for `side`, in hundredths of a man.
+  function worth(side) {
+    const men = left[3] - left[1], crowned = left[4] - left[0], all = left[0] + left[1] + left[3] + left[4];
+    let v = 0;
+    if (learned) {
+      for (let n = SHAPES.length; n--;) v += learned[n * EACH + shape[n]];
+      v += kings + learned[EXTRA] * men + learned[EXTRA + 1] * crowned + (men + crowned) * (24 - all) * learned[EXTRA + 2] + side * learned[EXTRA + 3];
+    } else v = men * 100 + crowned * 160 + (men + crowned) * (24 - all) * 2;
+    return side === 1 ? v : -v;
+  }
+
+  // Moves are kept as from, to and a mask of the squares jumped, in lists that all share these arrays.
+  const FROM = new Int8Array(6000), TO = new Int8Array(6000), CAPS = new Int32Array(6000), RANK = new Int32Array(6000);
+  let end = 0;
+  function hop(from, at, piece, caps) {
+    let more = false;
+    for (let way = piece === -1 ? 2 : 0, stop = piece === 1 ? 2 : 4; way < stop; way++) {
+      const over = NEXT[at * 4 + way];
+      // Stryker disable next-line EqualityOperator,ArithmeticOperator: nobody can jump over square 0, in a corner; and only the sign counts
+      if (over < 0 || b[over] * piece >= 0 || caps >>> over & 1) continue;
+      const to = NEXT[over * 4 + way];
+      if (to < 0 || (b[to] && to !== from)) continue;
+      more = true;
+      hop(from, to, piece, caps | 1 << over);
+    }
+    if (!more && caps) { FROM[end] = from; TO[end] = at; CAPS[end++] = caps; }
+  }
+  // Writes the legal moves from `end` on. True if they are jumps.
+  function list(side) {
+    const start = end;
+    // Stryker disable next-line EqualityOperator,ArithmeticOperator: there is nothing on an empty square or past the last, and only the sign counts
+    for (let s = 0; s < 32; s++) if (b[s] * side > 0) hop(s, s, b[s], 0);
+    if (end > start) return true;
+    // Stryker disable next-line EqualityOperator: there is nothing past the last square
+    for (let s = 0; s < 32; s++) {
+      const piece = b[s];
+      // Stryker disable next-line ArithmeticOperator: only the sign counts
+      if (piece * side <= 0) continue;
+      for (let way = piece === -1 ? 2 : 0, stop = piece === 1 ? 2 : 4; way < stop; way++) { const to = NEXT[s * 4 + way]; if (to >= 0 && !b[to]) { FROM[end] = s; TO[end] = to; CAPS[end++] = 0; } }
+    }
+    return false;
+  }
+
+  // What has been found out about positions: a second hash to tell them apart, the value, the depth, the kind and the best move.
+  const SLOTS = 1 << 19, lock = new Int32Array(SLOTS), value = new Int16Array(SLOTS), depth = new Int8Array(SLOTS), kind = new Int8Array(SLOTS), bestMove = new Int16Array(SLOTS);
+  const liked = new Int32Array(1024), path = new Int32Array(400), WIN = 10000, lost = new Int8Array(6000);
+  let count, stop, late;
+
+  function turn(i, side) {                                  // makes move i; back() takes it back
+    const piece = b[FROM[i]], to = TO[i];
+    lost[i] = piece;
+    set(FROM[i], 0);
+    for (let caps = CAPS[i]; caps; caps &= caps - 1) { const s = 31 - Math.clz32(caps & -caps); taken[takenEnd++] = b[s]; set(s, 0); }
+    set(to, to >> 2 === (side === 1 ? 0 : 7) ? side * 2 : piece);
+  }
+  const taken = new Int8Array(400);
+  let takenEnd = 0;
+  function back(i) {
+    set(TO[i], 0);
+    let n = 0;
+    for (let caps = CAPS[i]; caps; caps &= caps - 1) n++;
+    takenEnd -= n;
+    for (let caps = CAPS[i], k = takenEnd; caps; caps &= caps - 1) set(31 - Math.clz32(caps & -caps), taken[k++]);
+    set(FROM[i], lost[i]);
+  }
+
+  // The value for `side` of looking d moves ahead, as far as it lies between a and z. Jumps are always followed to the end.
+  function search(side, d, a, z, ply) {
+    // Stryker disable next-line EqualityOperator: a moment sooner or later is all the same
+    if ((++count & 1023) === 0 && now() > stop) late = true;
+    if (late) return 0;
+    const start = end, jumps = list(side), size = end - start;
+    if (!size) return ply - WIN;
+    if (d <= 0 && !jumps) { end = start; return worth(side); }
+    const here = hashA ^ (side === 1 ? 0 : TURN);
+    // Stryker disable next-line ConditionalExpression: after a jump no position comes back, so looking for one only takes longer
+    if (!jumps) for (let k = ply - 4; k >= 0; k -= 2) if (path[k] === here) { end = start; return 0; }     // it has been here before: nobody is getting anywhere
+    path[ply] = here;
+    const slot = here >>> 13, known = lock[slot] === hashB;
+    if (known && depth[slot] >= d) {
+      // Stryker disable next-line EqualityOperator: no position is worth exactly that
+      const v = value[slot] > WIN - 200 ? value[slot] - ply : value[slot] < 200 - WIN ? value[slot] + ply : value[slot];
+      if (kind[slot] === 0 || (kind[slot] === 1 ? v >= z : v <= a)) { end = start; return v; }
+    }
+    // Stryker disable next-line EqualityOperator: the rank of a move past the last is never read
+    for (let i = start; i < end; i++) { const code = FROM[i] << 5 | TO[i]; RANK[i] = known && code === bestMove[slot] ? 1e9 : liked[code]; }
+    let top = -Infinity, best;
+    const low = a, next = jumps && size === 1 ? d : d - 1, last = end;                       // a forced jump costs no depth
+    for (let n = 0; n < size; n++) {
+      let i = start + n;
+      for (let j = i + 1; j < last; j++) if (RANK[j] > RANK[i]) i = j;
+      const f = FROM[i], t = TO[i], c = CAPS[i]; FROM[i] = FROM[start + n]; TO[i] = TO[start + n]; CAPS[i] = CAPS[start + n]; RANK[i] = RANK[start + n]; i = start + n; FROM[i] = f; TO[i] = t; CAPS[i] = c;
+      turn(i, side);
+      let v;
+      if (!n) v = -search(-side, next, -z, -a, ply + 1);
+      else {                                                 // the rest need only be shown to be worse, and late ones with less care
+        const less = !jumps && n > 3 && d > 2 ? 1 + (n > 7) : 0;
+        v = -search(-side, next - less, -a - 1, -a, ply + 1);
+        if (v > a && less) v = -search(-side, next, -a - 1, -a, ply + 1);
+        if (v > a && v < z) v = -search(-side, next, -z, -a, ply + 1);
+      }
+      back(i);
+      if (late) { end = start; return 0; }
+      if (v > top) { top = v; best = f << 5 | t; }
+      a = Math.max(a, v);
+      if (a >= z) { if (!jumps) liked[best] += d * d; break; }
+    }
+    end = start;
+    lock[slot] = hashB; depth[slot] = Math.max(d, 0); bestMove[slot] = best; kind[slot] = top >= z ? 1 : top <= low ? -1 : 0;
+    // Stryker disable next-line EqualityOperator: no position is worth exactly that
+    value[slot] = top > WIN - 200 ? top + ply : top < 200 - WIN ? top - ply : top;
+    return top;
+  }
+
+  // Every move with its value, best first: looks one move deeper at a time until `deepest` or until the time runs out.
+  // seen: keys of positions already played, which count for little, so that it gets on with the game.
+  function rate(p, { ms, deepest, seen, exact }) {
+    const side = p.side, all = core.moves(p), code = m => { let caps = 0; for (const c of m.caps) caps |= 1 << small(c); return [small(m.from), small(m.path.at(-1)), caps]; };
+    load(p); liked.fill(0); end = takenEnd = count = 0; late = false; stop = now() + ms;
+    let root = all.map(m => ({ m, v: 0, again: seen.includes(core.key(core.play(p, m))) })), reached = 0;
+    for (let d = 1; d <= deepest && root.length && !(root.length === 1 && d > 1); d++) {
+      let a = -Infinity;
+      const next = [];
+      for (const { m, again } of root) {
+        [FROM[0], TO[0], CAPS[0]] = code(m); end = 1; path[0] = hashA ^ (side === 1 ? 0 : TURN);
+        turn(0, side);
+        let v = -search(-side, d - 1, -Infinity, exact || again ? Infinity : -a, 1);
+        back(0);
+        if (again) v = Math.round(v * 0.2);
+        next.push({ m, v, again });
+        a = Math.max(a, v);
+      }
+      if (late) break;
+      root = next.sort((x, y) => y.v - x.v);
+      reached = d;
+      // Stryker disable next-line EqualityOperator: no position is worth exactly that
+      if (Math.abs(root[0].v) > WIN - 200) break;            // won or lost for certain
+    }
+    return { rated: root, depth: reached, count };
+  }
+  // luck: a number from 0 up to 1. With it, one of the moves that are nearly as good as the best is played, so that games differ.
+  function think(p, { ms, deepest = 60, seen, luck }) {
+    // Stryker disable next-line EqualityOperator: exactly four less is neither here nor there
+    const vary = luck !== undefined, { rated, depth: d, count: n } = rate(p, { ms, deepest, seen, exact: vary }), good = rated.filter(r => r.v > rated[0].v - 4), pick = rated[vary ? Math.floor(luck * good.length) : 0];
+    return { move: pick?.m ?? null, score: pick?.v ?? 0, depth: d, count: n };
+  }
+  // For learning: what a position is made of. The numbers in `learned` that it adds up, with the sign each has for side 1.
+  function parts(p) { load(p); const on = []; for (let n = 0; n < SHAPES.length; n++) on.push(n * EACH + shape[n]); return { on, b: b.slice(), left: left.slice() }; }
+  return { think, rate, worth: p => { load(p); return worth(p.side); }, parts, COUNT, KINGS, EXTRA, EACH, SHAPES };
+}
+// What it learned, as scripts/train.mjs packs it in src/mind.bin.
+export function mindNumbers(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset), shapes = 16 * 6561, out = new Float32Array(shapes + 36);
+  for (let i = 0; i < 36; i++) out[shapes + i] = view.getInt16(shapes + 2 * i, true) / 16;
+  for (let i = 0; i < shapes; i++) out[i] = view.getInt8(i);
+  return out;
+}
