@@ -1,5 +1,5 @@
 // ---- Checkers ------------------------------------------------------------------------------------
-const SIDE_CSS = [PALETTE.red, '#' + PALE.getHexString()], tallyKey = () => `${opt.level}`, showExtra = () => goodRow('openings', [say('usual'), say('byLot')], opt.lot, n => choose('lot', n)), extraInput = key => key === 'b' && (choose('lot', 1 - opt.lot), true);
+const SIDE_CSS = [PALETTE.red, '#' + PALE.getHexString()], RING_CSS = contrast(PALETTE.red, '#ffffff') > contrast(PALETTE.red, '#000000') ? '#f4f1ea' : '#17161a', tallyKey = () => `${opt.level}`, showExtra = () => goodRow('openings', [say('usual'), say('byLot')], opt.lot, n => choose('lot', n)), extraInput = key => key === 'b' && (choose('lot', 1 - opt.lot), true);
 // The two best levels of play: the plain search, and for Master and hints the fast one with what it has learned.
 const core = checkersCore(), sideOf = turn => turn ? -1 : 1, LEARNED = '@file mind.bin'; let mind = null;
 function work(job) {
@@ -8,26 +8,28 @@ function work(job) {
   return core.think(job.p, job.brief ? Math.min(job.level, 1) : job.level, job.seen, job.seed);
 }
 const threadSource = () => `${checkersCore}\n${checkersMind}\n${mindNumbers}\nconst core = checkersCore(), LEARNED = '${LEARNED}'; let mind = null;\n${work}`;
-let g = null, views = new Map(), at = { r: 5, c: 2 }, sel = null, way = [], hint = null, board, discs, crown, squareMark, rings = [], dots = [], lastMarks = [], M2, moving = true, told = '';
+let g = null, views = new Map(), at = { r: 5, c: 2 }, sel = null, way = [], hint = null, board, discs, crown, squareMark, inlaid, rings = [], dots = [], lastMarks = [], M2, moving = true, told = '';
 const X = c => c - 3.5, Z = r => r - 3.5, flipped = () => !g.two && g.me === 1, last = a => a[a.length - 1];
 function buildDisc() {
   const p = [[0, 0], [0.38, 0], [0.42, 0.03], [0.42, 0.15], [0.385, 0.19], [0.33, 0.19], [0.31, 0.155], [0.25, 0.155], [0.23, 0.185], [0.17, 0.185], [0.15, 0.155], [0, 0.155]].map(([x, y]) => new THREE.Vector2(x, y)); return new THREE.LatheGeometry(p, 48);
 }
 function buildCrown() { const s = new THREE.Shape(); s.moveTo(-0.2, -0.13); s.lineTo(0.2, -0.13); s.lineTo(0.24, 0.13); s.lineTo(0.1, 0); s.lineTo(0, 0.18); s.lineTo(-0.1, 0); s.lineTo(-0.24, 0.13); s.closePath(); const e = new THREE.ExtrudeGeometry(s, { depth: 0.05, bevelEnabled: true, bevelSize: 0.012, bevelThickness: 0.012, bevelSegments: 2 }); e.rotateX(-Math.PI / 2); return e; }
 function build() {
-  buildTable(8.6); buildGlow(0.35, 0.75); candle(-6.6, -3.6, 1.1); candle(6.6, -3.9, 0.7); board = new THREE.Group(); scene.add(board);
+  document.body.style.setProperty('--ring', RING_CSS); buildTable(8.6); buildGlow(0.35, 0.75); candle(-6.6, -3.6, 1.1); candle(6.6, -3.9, 0.7); board = new THREE.Group(); scene.add(board);
   const frame = matte(mix(WOOD, '#000000', 0.5)); put(board, new THREE.BoxGeometry(9.1, 0.42, 9.1), frame, 0, -0.29, 0); put(board, new THREE.BoxGeometry(8.24, 0.06, 8.24), matte(PALETTE.yellow, 0.4), 0, -0.07, 0);
   const lightWood = mix(WOOD, DARK ? PALE : '#ffffff', 0.25), darkWood = mix(mix(WOOD, PALETTE.green, 0.45), '#000000', DARK ? 0.55 : 0.4), S = 1024 / 8;
   const face = canvasTexture(1024, x => { for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) { x.save(); x.beginPath(); x.rect(c * S, r * S, S, S); x.clip(); x.translate(c * S, r * S); grain(x, S, (r + c) % 2 ? darkWood : lightWood, 16); x.restore(); } });
   const faceMesh = put(board, new THREE.PlaneGeometry(8, 8), new THREE.MeshStandardMaterial({ map: face, roughness: 0.65 }), 0, -0.035, 0); faceMesh.rotation.x = -Math.PI / 2; faceMesh.castShadow = false;
-  discs = buildDisc(); crown = buildCrown(); M2 = [matte(PALETTE.red, 0.45), matte(PALE, 0.45)]; M2.gold = new THREE.MeshStandardMaterial({ color: PALETTE.yellow, roughness: 0.3, emissive: PALETTE.yellow, emissiveIntensity: 0.35 });
+  discs = buildDisc(); crown = buildCrown(); M2 = [matte(PALETTE.red, 0.45), matte(PALE, 0.45)]; M2.ring = matte(RING_CSS, 0.35); inlaid = new THREE.RingGeometry(0.256, 0.304, 40); M2.gold = new THREE.MeshStandardMaterial({ color: PALETTE.yellow, roughness: 0.3, emissive: PALETTE.yellow, emissiveIntensity: 0.35 });
   const flat = (geometry, color, y, opacity = 1) => { const m = put(board, geometry, new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity }), 0, y, 0, false); m.rotation.x = -Math.PI / 2; m.visible = false; return m; };
   const ring = new THREE.RingGeometry(0.43, 0.485, 40), dot = new THREE.CircleGeometry(0.17, 28), square = new THREE.PlaneGeometry(1, 1), box = new THREE.RingGeometry(0.62, 0.7, 4, 1, Math.PI / 4);
   rings = Array.from({ length: 12 }, () => flat(ring, PALETTE.accent, 0)); dots = Array.from({ length: 16 }, () => flat(dot, PALETTE.green, 0.01)); lastMarks = [0, 1].map(() => flat(square, PALETTE.yellow, -0.025, 0.28)); squareMark = flat(box, mix(PALETTE.accent, '#ffffff', DARK ? 0.35 : 0), 0.012);
 }
 function resized() { fitCamera(11.6, 9.6, { tilt: 1.02, target: [0, 0, 0.15], margin: 0.87 }); fitPixels(); shadows(true); }
-function disc(piece) { const d = new THREE.Group(), side = piece > 0 ? 0 : 1; put(d, discs, M2[side]); d.userData.side = side; if (Math.abs(piece) === 2) crownDisc(d); return d; }
-function crownDisc(d) { if (d.userData.king) return; d.userData.king = true; put(d, discs, M2[d.userData.side], 0, 0.19, 0); put(d, crown, M2.gold, 0, 0.37, 0.02).rotation.y = flipped() ? Math.PI : 0; }
+// Red's pieces carry an inlaid ring, so the sides are told apart where a theme makes them two shades of one colour.
+function inlay(d, y) { if (!d.userData.side) put(d, inlaid, M2.ring, 0, y + 0.158, 0, false).rotation.x = -Math.PI / 2; }
+function disc(piece) { const d = new THREE.Group(), side = piece > 0 ? 0 : 1; put(d, discs, M2[side]); d.userData.side = side; inlay(d, 0); if (Math.abs(piece) === 2) crownDisc(d); return d; }
+function crownDisc(d) { if (d.userData.king) return; d.userData.king = true; put(d, discs, M2[d.userData.side], 0, 0.19, 0); inlay(d, 0.19); put(d, crown, M2.gold, 0, 0.37, 0.02).rotation.y = flipped() ? Math.PI : 0; }
 const trayAt = (side, n) => [(side ? 1 : -1) * (5.1 + (n > 5 ? 0.92 : 0)), -0.45 + (n % 6 % 3) * 0.19, (side ? -1 : 1) * (3.6 - Math.floor(n % 6 / 3) * 0.95)];
 function layout() {
   for (const v of [...board.children].filter(v => v.userData.piece)) board.remove(v); views = new Map(); board.rotation.y = flipped() ? Math.PI : 0;
@@ -53,16 +55,16 @@ function commit(m) {
       noise(0.05, 0.3, 1500 + n * 300); sound(170 + n * 40, 0.07, 'triangle', 110, 0.2); if (cap === undefined) return; const v = views.get(cap); views.delete(cap); shake = 0.12; sound(330 * 1.19 ** n, 0.12, 'triangle', 330 * 1.19 ** n, 0.12); flying.push({ v, from: v.position.clone(), to: new THREE.Vector3(...trayAt(1 - turn, g.out[1 - turn]++)), t: -0.02 * n });
     }); from = to;
   });
-  tell(say(m.caps.length ? 'took' : 'moved', { who: SIDES[turn], from: square(m.from), to: square(last(m.path)), n: m.caps.length })); advance(g, m); views.set(from, d); if (Math.abs(g.p.b[from]) === 2 && Math.abs(before) === 1) step(0.35, k => { d.rotation.y = k * Math.PI * 2; d.position.y = Math.sin(k * Math.PI) * 0.5; if (k > 0.5) crownDisc(d); }, () => { d.rotation.y = 0; crownDisc(d); [660, 880, 1100].forEach((f, i) => setTimeout(() => sound(f, 0.16, 'triangle', f, 0.12), i * 70)); });
+  tell(say(m.caps.length ? 'took' : 'moved', { who: SIDES[turn], from: square(m.from), to: square(last(m.path)), n: m.caps.length })); advance(g, m); const crowned = Math.abs(g.p.b[last(m.path)]) === 2 && Math.abs(before) === 1; if (crowned) tell(say('crowned', { who: SIDES[turn], at: square(last(m.path)) })); views.set(from, d); if (crowned) step(0.35, k => { d.rotation.y = k * Math.PI * 2; d.position.y = Math.sin(k * Math.PI) * 0.5; if (k > 0.5) crownDisc(d); }, () => { d.rotation.y = 0; crownDisc(d); [660, 880, 1100].forEach((f, i) => setTimeout(() => sound(f, 0.16, 'triangle', f, 0.12), i * 70)); });
   step(0, null, () => { nextTurn(); if (!over()) { keep(); if (g.moves[0].caps.length && mine() && !g.told) { g.told = true; herald(say('mustJump'), 1.8); } } });
 }
 let flying = [];
 // The squares as buttons for a screen reader, named as in chess, and what stands where.
 const square = i => 'abcdefgh'[i & 7] + (8 - (i >> 3)), pieceName = v => say(Math.abs(v) === 2 ? 'king' : 'man', { who: SIDES[v > 0 ? 0 : 1] });
-const standing = () => [$('turn').textContent, $('count').textContent, ...[1, -1].map(s => say('stand', { who: SIDES[s > 0 ? 0 : 1], list: [...g.p.b.keys()].filter(i => g.p.b[i] * s > 0).map(i => square(i) + (Math.abs(g.p.b[i]) === 2 ? ` (${say('kingShort')})` : '')).join(', ') }))].join('. ');
+const standing = () => sentences([$('turn').textContent, $('count').textContent, ...[1, -1].map(s => say('stand', { who: SIDES[s > 0 ? 0 : 1], list: listed([...g.p.b.keys()].filter(i => g.p.b[i] * s > 0).map(i => Math.abs(g.p.b[i]) === 2 ? say('withKing', { at: square(i) }) : square(i)), LANG) }))], LANG);
 function readOut(idle) {
   const froms = new Set(g.moves.map(m => m.from)), lands = new Set(sel === null ? [] : open().flatMap(m => [m.path[way.length], last(m.path)]));
-  mirror(say('board'), g.p.b.map((v, i) => [square(i), v ? pieceName(v) : say('empty'), ...idle && i === sel ? [say('chosen')] : idle && lands.has(i) ? [say('canLand')] : idle && sel === null && froms.has(i) ? [say('canMove')] : []].join(', ')), at.r * 8 + at.c, i => { if (state !== 'playing' || !mine() || scenes.length || look) return; at = { r: i >> 3, c: i & 7 }; press(i); });
+  mirror(say('board'), g.p.b.map((v, i) => listed([square(i), v ? pieceName(v) : say('empty'), ...idle && i === sel ? [say('chosen')] : idle && lands.has(i) ? [say('canLand')] : idle && sel === null && froms.has(i) ? [say('canMove')] : []], LANG)), at.r * 8 + at.c, i => { if (state !== 'playing' || !mine() || scenes.length || look) return; at = { r: i >> 3, c: i & 7 }; press(i); });
 }
 const resting = () => state === 'playing' && !moving;
 // After a game: the moves that cost most, one at a time, on the board as it stood.
@@ -90,7 +92,7 @@ function press(i) {
 }
 function undo() { const n = undoTo(g); if (n < 0) return void sound(150, 0.09, 'triangle', 110, 0.12); hush(); scenes = []; flying = []; g = replay(g.list.slice(0, n), { two: g.two, level: g.level, me: g.me, lot: g.lot, told: g.told }); layout(); nextTurn(); if (g.list.length) keep(); else saved.remove_('state'); sound(400, 0.1, 'triangle', 280, 0.12); }
 const think = (level, done, ms) => ask({ p: g.p, level, ms, seen: g.seen, seed: 1 + Math.floor(random() * 1e9) }, done);
-function askHint() { if (!mine() || scenes.length || waiting || answer) return; think(3, r => { hint = r.move; if (hint) { at = { r: hint.from >> 3, c: hint.from & 7 }; sel = hint.from; way = []; sound(880, 0.1, 'triangle', 990, 0.1); } }, 500); }
+function askHint() { if (!mine() || scenes.length || waiting || answer) return; think(3, r => { hint = r.move; if (hint) { at = { r: hint.from >> 3, c: hint.from & 7 }; sel = hint.from; way = []; urge(say('hintSaid', { from: square(hint.from), to: square(last(hint.path)) })); sound(880, 0.1, 'triangle', 990, 0.1); } }, 500); }
 function update(dt) {
   runScenes(dt); if (state !== 'playing') return; if (look) return browse(); if (wasPressed('info')) return urge(standing()); if (wasPressed('undo')) return undo(); hear(); if (scenes.length || state !== 'playing') return;
   if (!mine()) { if (!waiting && !answer) think(g.level, r => commit(g.moves.find(m => sameMove(m, r.move)) ?? g.moves[0])); return; }
