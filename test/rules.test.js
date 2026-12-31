@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { checkersCore } from '../src/rules.js';
 import { at, position } from '../testlib/helpers.js';
 
-const core = checkersCore(), E = '........';
+const core = checkersCore();
+const E = '........';
 const short = list => list.map(m => `${m.from}>${m.path.join('>')}${m.caps.length ? ' x' + m.caps.join(',') : ''}`).sort();
 
 test('a new board has twelve men a side on the dark squares, and red to move', () => {
@@ -11,7 +12,7 @@ test('a new board has twelve men a side on the dark squares, and red to move', (
 });
 
 test('the number of ways to play matches the published counts, move by move', () => {
-  const count = (p, d) => d ? core.moves(p).reduce((n, m) => n + count(core.play(p, m), d - 1), 0) : 1;
+  const count = (p, d) => (d ? core.moves(p).reduce((n, m) => n + count(core.play(p, m), d - 1), 0) : 1);
   [7, 49, 302, 1469, 7361].forEach((n, d) => assert.equal(count(core.start(), d + 1), n, `${d + 1} deep`));
 });
 
@@ -63,7 +64,8 @@ test('a man that lands on the far row stops there, even with another jump ahead'
 });
 
 test('playing a move shifts the piece, lifts what it jumped, and passes the turn', () => {
-  const p = position(1, E, '.w...w..', E, '...w....', '..r.....'), before = structuredClone(p);
+  const p = position(1, E, '.w...w..', E, '...w....', '..r.....');
+  const before = structuredClone(p);
   assert.deepEqual(core.play(p, core.moves(p)[0]), position(-1, '......R.', '.w......'));
   assert.deepEqual(p, before);
 });
@@ -71,7 +73,10 @@ test('playing a move shifts the piece, lifts what it jumped, and passes the turn
 test('a man is crowned on the far row only, and a king stays a king', () => {
   assert.deepEqual(core.play(position(1, E, 'r.......'), { from: 8, path: [1], caps: [] }), position(-1, '.R......'));
   assert.deepEqual(core.play(position(1, E, E, 'r.......'), { from: 16, path: [9], caps: [] }), position(-1, E, '.r......'));
-  assert.deepEqual(core.play(position(-1, E, E, E, E, E, E, 'w.......'), { from: 48, path: [57], caps: [] }), position(1, E, E, E, E, E, E, E, '.W......'));
+  assert.deepEqual(
+    core.play(position(-1, E, E, E, E, E, E, 'w.......'), { from: 48, path: [57], caps: [] }),
+    position(1, E, E, E, E, E, E, E, '.W......'),
+  );
   assert.deepEqual(core.play(position(1, E, E, 'R.......'), { from: 16, path: [9], caps: [] }), position(-1, E, '.R......'));
   assert.deepEqual(core.play(position(1, '.R......'), { from: 1, path: [8], caps: [] }), position(-1, E, 'R.......'));
 });
@@ -82,7 +87,7 @@ test('a position is known by its pieces and whose turn it is', () => {
 
 // What a lone piece worth v comes to: its value, and the bonus for trading down with thirteen pieces gone.
 const alone = v => v + Math.sign(v) * 13 * Math.min(4, Math.abs(v) / 60);
-const lone = (piece, r, c, side = 1) => core.worth({ side, b: Array.from({ length: 64 }, (_, i) => i === at(r, c) ? piece : 0) });
+const lone = (piece, r, c, side = 1) => core.worth({ side, b: Array.from({ length: 64 }, (_, i) => (i === at(r, c) ? piece : 0)) });
 
 test('a man is worth more the further on it is, on the back row, and in the middle', () => {
   assert.equal(lone(1, 7, 0), alone(109));
@@ -90,20 +95,44 @@ test('a man is worth more the further on it is, on the back row, and in the midd
   assert.equal(lone(-1, 6, 1, -1), alone(118));
   assert.equal(lone(-1, 0, 1, -1), alone(109));
   assert.equal(lone(-1, 0, 1), alone(-109));
-  for (const [r, c, bonus] of [[2, 3, 4], [5, 2, 4], [3, 5, 4], [2, 1, 0], [2, 6, 0], [1, 2, 0], [6, 3, 0], [6, 2, 0]]) assert.equal(lone(1, r, c), alone(100 + 3 * (7 - r) + bonus), `${r},${c}`);
+  for (const [r, c, bonus] of [
+    [2, 3, 4],
+    [5, 2, 4],
+    [3, 5, 4],
+    [2, 1, 0],
+    [2, 6, 0],
+    [1, 2, 0],
+    [6, 3, 0],
+    [6, 2, 0],
+  ])
+    assert.equal(lone(1, r, c), alone(100 + 3 * (7 - r) + bonus), `${r},${c}`);
 });
 
 test('a king is worth more in the middle, and less stuck in a corner', () => {
-  assert.deepEqual([[3, 3], [0, 3], [0, 7], [7, 0]].map(([r, c]) => lone(2, r, c)), [168, 160, 152, 152].map(alone));
+  assert.deepEqual(
+    [
+      [3, 3],
+      [0, 3],
+      [0, 7],
+      [7, 0],
+    ].map(([r, c]) => lone(2, r, c)),
+    [168, 160, 152, 152].map(alone),
+  );
   assert.equal(lone(-2, 3, 3), alone(-168));
 });
 
 test('even sides are worth nothing', () => assert.equal(core.worth(core.start()), 0));
 
 test('being ahead is worth more when fewer pieces are left', () => {
-  const lead = (men, kings) => core.worth({ side: 1, b: [...Array(men).fill(-2), ...Array(kings).fill(2), ...Array(64 - men - kings).fill(0)] });
-  const plain = (men, kings) => { let sum = 0; for (let i = 0; i < men + kings; i++) sum += (i < men ? -1 : 1) * (i === 7 ? 152 : 160 + ((i & 7) > 1 && (i & 7) < 6 && i > 15 ? 8 : 0)); return sum; };
-  assert.equal(lead(6, 8), plain(6, 8));                   // fourteen left: nothing extra
+  const lead = (men, kings) =>
+    core.worth({ side: 1, b: [...Array(men).fill(-2), ...Array(kings).fill(2), ...Array(64 - men - kings).fill(0)] });
+  const plain = (men, kings) => {
+    let sum = 0;
+    for (let i = 0; i < men + kings; i++)
+      sum += (i < men ? -1 : 1) * (i === 7 ? 152 : 160 + ((i & 7) > 1 && (i & 7) < 6 && i > 15 ? 8 : 0));
+    return sum;
+  };
+  assert.equal(lead(6, 8), plain(6, 8)); // fourteen left: nothing extra
   assert.equal(lead(6, 7), plain(6, 7) + Math.min(4, plain(6, 7) / 60));
   assert.equal(lead(5, 5), plain(5, 5) + 4 * Math.sign(plain(5, 5)) * Math.min(4, Math.abs(plain(5, 5)) / 60));
 });
