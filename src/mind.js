@@ -31,7 +31,7 @@ export function checkersMind(core, learned, now = Date.now) {
   const COUNT = EXTRA + 4;
   const seenIn = IN.map(list => Int32Array.from(list.flat()));
 
-  const b = new Int8Array(32);
+  const board = new Int8Array(32);
   const shape = new Int32Array(SHAPES.length);
   const left = new Int32Array(5); // left[2 + piece]: how many there are
   let hashA = 0;
@@ -44,15 +44,15 @@ export function checkersMind(core, learned, now = Date.now) {
     r_ ^= r_ << 5;
     return r_ | 0;
   };
-  const ZA = Int32Array.from({ length: 32 * 5 }, rnd);
-  const ZB = Int32Array.from({ length: 32 * 5 }, rnd);
+  const CODE_A = Int32Array.from({ length: 32 * 5 }, rnd);
+  const CODE_B = Int32Array.from({ length: 32 * 5 }, rnd);
   const TURN = rnd();
-  function set(s, piece) {
-    const was = b[s];
+  function set(square, piece) {
+    const was = board[square];
     const digit = (piece === 1 ? 1 : piece === -1 ? 2 : 0) - (was === 1 ? 1 : was === -1 ? 2 : 0);
     // Stryker disable ConditionalExpression: adding nothing only takes longer
     if (digit) {
-      const list = seenIn[s];
+      const list = seenIn[square];
       for (let k = list.length; k;) {
         k -= 2;
         shape[list[k]] += digit * list[k + 1];
@@ -60,22 +60,22 @@ export function checkersMind(core, learned, now = Date.now) {
     }
     // Stryker restore ConditionalExpression
     if (was) {
-      hashA ^= ZA[s * 5 + was + 2];
-      hashB ^= ZB[s * 5 + was + 2];
+      hashA ^= CODE_A[square * 5 + was + 2];
+      hashB ^= CODE_B[square * 5 + was + 2];
       left[was + 2]--;
     }
     if (piece) {
-      hashA ^= ZA[s * 5 + piece + 2];
-      hashB ^= ZB[s * 5 + piece + 2];
+      hashA ^= CODE_A[square * 5 + piece + 2];
+      hashB ^= CODE_B[square * 5 + piece + 2];
       left[piece + 2]++;
     }
     if (learned) {
-      if (was === 2) kings -= learned[KINGS + s];
-      else if (was === -2) kings += learned[KINGS + 31 - s];
-      if (piece === 2) kings += learned[KINGS + s];
-      else if (piece === -2) kings -= learned[KINGS + 31 - s];
+      if (was === 2) kings -= learned[KINGS + square];
+      else if (was === -2) kings += learned[KINGS + 31 - square];
+      if (piece === 2) kings += learned[KINGS + square];
+      else if (piece === -2) kings -= learned[KINGS + 31 - square];
     }
-    b[s] = piece;
+    board[square] = piece;
   }
   function load({ b: from }) {
     for (const s of SQUARES) set(s, from[full(s)]);
@@ -110,10 +110,10 @@ export function checkersMind(core, learned, now = Date.now) {
     for (let way = piece === -1 ? 2 : 0, stop = piece === 1 ? 2 : 4; way < stop; way++) {
       const over = NEXT[at * 4 + way];
       // Stryker disable EqualityOperator,ArithmeticOperator: nobody can jump over square 0, in a corner; and only the sign counts
-      if (over < 0 || b[over] * piece >= 0 || (caps >>> over) & 1) continue;
+      if (over < 0 || board[over] * piece >= 0 || (caps >>> over) & 1) continue;
       // Stryker restore EqualityOperator,ArithmeticOperator
       const to = NEXT[over * 4 + way];
-      if (to < 0 || (b[to] && to !== from)) continue;
+      if (to < 0 || (board[to] && to !== from)) continue;
       more = true;
       hop(from, to, piece, caps | (1 << over));
     }
@@ -127,19 +127,19 @@ export function checkersMind(core, learned, now = Date.now) {
   function list(side) {
     const start = end;
     // Stryker disable EqualityOperator,ArithmeticOperator: there is nothing on an empty square or past the last, and only the sign counts
-    for (let s = 0; s < 32; s++) if (b[s] * side > 0) hop(s, s, b[s], 0);
+    for (let s = 0; s < 32; s++) if (board[s] * side > 0) hop(s, s, board[s], 0);
     // Stryker restore EqualityOperator,ArithmeticOperator
     if (end > start) return true;
     // Stryker disable EqualityOperator: there is nothing past the last square
     for (let s = 0; s < 32; s++) {
       // Stryker restore EqualityOperator
-      const piece = b[s];
+      const piece = board[s];
       // Stryker disable ArithmeticOperator: only the sign counts
       if (piece * side <= 0) continue;
       // Stryker restore ArithmeticOperator
       for (let way = piece === -1 ? 2 : 0, stop = piece === 1 ? 2 : 4; way < stop; way++) {
         const to = NEXT[s * 4 + way];
-        if (to >= 0 && !b[to]) {
+        if (to >= 0 && !board[to]) {
           FROM[end] = s;
           TO[end] = to;
           CAPS[end++] = 0;
@@ -166,13 +166,13 @@ export function checkersMind(core, learned, now = Date.now) {
 
   function turn(i, side) {
     // makes move i; back() takes it back
-    const piece = b[FROM[i]];
+    const piece = board[FROM[i]];
     const to = TO[i];
     lost[i] = piece;
     set(FROM[i], 0);
     for (let caps = CAPS[i]; caps; caps &= caps - 1) {
       const s = 31 - Math.clz32(caps & -caps);
-      taken[takenEnd++] = b[s];
+      taken[takenEnd++] = board[s];
       set(s, 0);
     }
     set(to, to >> 2 === (side === 1 ? 0 : 7) ? side * 2 : piece);
@@ -189,7 +189,7 @@ export function checkersMind(core, learned, now = Date.now) {
   }
 
   // The value for `side` of looking d moves ahead, as far as it lies between a and z. Jumps are always followed to the end.
-  function search(side, d, a, z, ply) {
+  function search(side, ahead, alpha, beta, ply) {
     // Stryker disable EqualityOperator: a moment sooner or later is all the same
     if ((++count & 1023) === 0 && now() > stop) late = true;
     // Stryker restore EqualityOperator
@@ -198,7 +198,7 @@ export function checkersMind(core, learned, now = Date.now) {
     const jumps = list(side);
     const size = end - start;
     if (!size) return ply - WIN;
-    if (d <= 0 && !jumps) {
+    if (ahead <= 0 && !jumps) {
       end = start;
       return worth(side);
     }
@@ -214,11 +214,11 @@ export function checkersMind(core, learned, now = Date.now) {
     path[ply] = here;
     const slot = here >>> 13;
     const known = lock[slot] === hashB;
-    if (known && depth[slot] >= d) {
+    if (known && depth[slot] >= ahead) {
       // Stryker disable EqualityOperator: no position is worth exactly that
       const v = value[slot] > WIN - 200 ? value[slot] - ply : value[slot] < 200 - WIN ? value[slot] + ply : value[slot];
       // Stryker restore EqualityOperator
-      if (kind[slot] === 0 || (kind[slot] === 1 ? v >= z : v <= a)) {
+      if (kind[slot] === 0 || (kind[slot] === 1 ? v >= beta : v <= alpha)) {
         end = start;
         return v;
       }
@@ -231,53 +231,53 @@ export function checkersMind(core, learned, now = Date.now) {
     // Stryker restore EqualityOperator
     let top = -Infinity;
     let best;
-    const low = a;
-    const next = jumps && size === 1 ? d : d - 1;
+    const low = alpha;
+    const next = jumps && size === 1 ? ahead : ahead - 1;
     const last = end; // a forced jump costs no depth
-    for (let n = 0; n < size; n++) {
-      let i = start + n;
+    for (let nth = 0; nth < size; nth++) {
+      let i = start + nth;
       for (let j = i + 1; j < last; j++) if (RANK[j] > RANK[i]) i = j;
-      const f = FROM[i];
-      const t = TO[i];
+      const from = FROM[i];
+      const to = TO[i];
       const c = CAPS[i];
-      FROM[i] = FROM[start + n];
-      TO[i] = TO[start + n];
-      CAPS[i] = CAPS[start + n];
-      RANK[i] = RANK[start + n];
-      i = start + n;
-      FROM[i] = f;
-      TO[i] = t;
+      FROM[i] = FROM[start + nth];
+      TO[i] = TO[start + nth];
+      CAPS[i] = CAPS[start + nth];
+      RANK[i] = RANK[start + nth];
+      i = start + nth;
+      FROM[i] = from;
+      TO[i] = to;
       CAPS[i] = c;
       turn(i, side);
-      let v;
-      if (!n) v = -search(-side, next, -z, -a, ply + 1);
+      let score;
+      if (!nth) score = -search(-side, next, -beta, -alpha, ply + 1);
       else {
         // the rest need only be shown to be worse, and late ones with less care
-        const less = !jumps && n > 3 && d > 2 ? 1 + (n > 7) : 0;
-        v = -search(-side, next - less, -a - 1, -a, ply + 1);
-        if (v > a && less) v = -search(-side, next, -a - 1, -a, ply + 1);
-        if (v > a && v < z) v = -search(-side, next, -z, -a, ply + 1);
+        const less = !jumps && nth > 3 && ahead > 2 ? 1 + (nth > 7) : 0;
+        score = -search(-side, next - less, -alpha - 1, -alpha, ply + 1);
+        if (score > alpha && less) score = -search(-side, next, -alpha - 1, -alpha, ply + 1);
+        if (score > alpha && score < beta) score = -search(-side, next, -beta, -alpha, ply + 1);
       }
       back(i);
       if (late) {
         end = start;
         return 0;
       }
-      if (v > top) {
-        top = v;
-        best = (f << 5) | t;
+      if (score > top) {
+        top = score;
+        best = (from << 5) | to;
       }
-      a = Math.max(a, v);
-      if (a >= z) {
-        if (!jumps) liked[best] += d * d;
+      alpha = Math.max(alpha, score);
+      if (alpha >= beta) {
+        if (!jumps) liked[best] += ahead * ahead;
         break;
       }
     }
     end = start;
     lock[slot] = hashB;
-    depth[slot] = Math.max(d, 0);
+    depth[slot] = Math.max(ahead, 0);
     bestMove[slot] = best;
-    kind[slot] = top >= z ? 1 : top <= low ? -1 : 0;
+    kind[slot] = top >= beta ? 1 : top <= low ? -1 : 0;
     // Stryker disable EqualityOperator: no position is worth exactly that
     value[slot] = top > WIN - 200 ? top + ply : top < 200 - WIN ? top - ply : top;
     // Stryker restore EqualityOperator
@@ -286,22 +286,22 @@ export function checkersMind(core, learned, now = Date.now) {
 
   // Every move with its value, best first: looks one move deeper at a time until `deepest` or until the time runs out.
   // seen: keys of positions already played, which count for little, so that it gets on with the game.
-  function rate(p, { ms, deepest, seen, exact }) {
-    const side = p.side;
-    const all = core.moves(p);
+  function rate(position, { ms, deepest, seen, exact }) {
+    const side = position.side;
+    const all = core.moves(position);
     const code = m => {
       let caps = 0;
       for (const c of m.caps) caps |= 1 << small(c);
       return [small(m.from), small(m.path.at(-1)), caps];
     };
-    load(p);
+    load(position);
     liked.fill(0);
     end = takenEnd = count = 0;
     late = false;
     stop = now() + ms;
-    let root = all.map(m => ({ m, v: 0, again: seen.includes(core.key(core.play(p, m))) }));
+    let root = all.map(m => ({ m, v: 0, again: seen.includes(core.key(core.play(position, m))) }));
     let reached = 0;
-    for (let d = 1; d <= deepest && root.length && !(root.length === 1 && d > 1); d++) {
+    for (let ahead = 1; ahead <= deepest && root.length && !(root.length === 1 && ahead > 1); ahead++) {
       let a = -Infinity;
       const next = [];
       for (const { m, again } of root) {
@@ -309,7 +309,7 @@ export function checkersMind(core, learned, now = Date.now) {
         end = 1;
         path[0] = hashA ^ (side === 1 ? 0 : TURN);
         turn(0, side);
-        let v = -search(-side, d - 1, -Infinity, exact || again ? Infinity : -a, 1);
+        let v = -search(-side, ahead - 1, -Infinity, exact || again ? Infinity : -a, 1);
         back(0);
         if (again) v = Math.round(v * 0.2);
         next.push({ m, v, again });
@@ -317,7 +317,7 @@ export function checkersMind(core, learned, now = Date.now) {
       }
       if (late) break;
       root = next.sort((x, y) => y.v - x.v);
-      reached = d;
+      reached = ahead;
       // Stryker disable EqualityOperator: no position is worth exactly that
       if (Math.abs(root[0].v) > WIN - 200) break; // won or lost for certain
     }
@@ -325,21 +325,21 @@ export function checkersMind(core, learned, now = Date.now) {
     return { rated: root, depth: reached, count };
   }
   // luck: a number from 0 up to 1. With it, one of the moves that are nearly as good as the best is played, so that games differ.
-  function think(p, { ms, deepest = 60, seen, luck }) {
+  function think(position, { ms, deepest = 60, seen, luck }) {
     // Stryker disable EqualityOperator: exactly four less is neither here nor there
     const vary = luck !== undefined;
-    const { rated, depth: d, count: n } = rate(p, { ms, deepest, seen, exact: vary });
+    const { rated, depth: d, count: n } = rate(position, { ms, deepest, seen, exact: vary });
     const good = rated.filter(r => r.v > rated[0].v - 4);
     const pick = rated[vary ? Math.floor(luck * good.length) : 0];
     // Stryker restore EqualityOperator
     return { move: pick?.m ?? null, score: pick?.v ?? 0, depth: d, count: n };
   }
   // For learning: what a position is made of. The numbers in `learned` that it adds up, with the sign each has for side 1.
-  function parts(p) {
-    load(p);
+  function parts(position) {
+    load(position);
     const on = [];
     for (let n = 0; n < SHAPES.length; n++) on.push(n * EACH + shape[n]);
-    return { on, b: b.slice(), left: left.slice() };
+    return { on, b: board.slice(), left: left.slice() };
   }
   return {
     think,

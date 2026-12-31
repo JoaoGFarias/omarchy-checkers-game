@@ -2252,11 +2252,11 @@ function checkersCore(now = Date.now) {
     { depth: 5, ms: 700, noise: 8 },
     { depth: 40, ms: 1600, noise: 1 },
   ];
-  const on = (r, c) => r >= 0 && c >= 0 && r < 8 && c < 8;
+  const onBoard = (r, c) => r >= 0 && c >= 0 && r < 8 && c < 8;
   const isKing = piece => Math.abs(piece) === 2;
   const farRow = side => (side === 1 ? 0 : 7);
   const ways = piece => (isKing(piece) ? ALL : piece === 1 ? UP : DOWN);
-  const key = p => p.b.join('') + p.side;
+  const key = position => position.b.join('') + position.side;
 
   function start() {
     const b = Array(64).fill(0);
@@ -2275,7 +2275,7 @@ function checkersCore(now = Date.now) {
         const c = (at & 7) + dc + dc;
         const over = at + dr * 8 + dc;
         const to = r * 8 + c;
-        if (!on(r, c) || Math.sign(b[over]) !== -side || caps.includes(over) || (b[to] && to !== i)) continue;
+        if (!onBoard(r, c) || Math.sign(b[over]) !== -side || caps.includes(over) || (b[to] && to !== i)) continue;
         more = true;
         hop(to, [...path, to], [...caps, over]);
       }
@@ -2287,23 +2287,23 @@ function checkersCore(now = Date.now) {
   function stepsFrom({ b }, i) {
     return ways(b[i])
       .map(([dr, dc]) => [(i >> 3) + dr, (i & 7) + dc])
-      .filter(([r, c]) => on(r, c) && !b[r * 8 + c])
+      .filter(([r, c]) => onBoard(r, c) && !b[r * 8 + c])
       .map(([r, c]) => ({ from: i, path: [r * 8 + c], caps: [] }));
   }
   // Every legal move. If anything can jump, something must.
-  function moves(p) {
-    const mine = [...p.b.keys()].filter(i => Math.sign(p.b[i]) === p.side);
-    const jumps = mine.flatMap(i => jumpsFrom(p, i));
-    return jumps.length ? jumps : mine.flatMap(i => stepsFrom(p, i));
+  function moves(position) {
+    const mine = [...position.b.keys()].filter(i => Math.sign(position.b[i]) === position.side);
+    const jumps = mine.flatMap(i => jumpsFrom(position, i));
+    return jumps.length ? jumps : mine.flatMap(i => stepsFrom(position, i));
   }
   function play({ b, side }, m) {
-    const n = b.slice();
+    const next = b.slice();
     const to = m.path.at(-1);
-    const piece = n[m.from];
-    n[m.from] = 0;
-    for (const c of m.caps) n[c] = 0;
-    n[to] = to >> 3 === farRow(side) ? side + side : piece;
-    return { b: n, side: -side };
+    const piece = next[m.from];
+    next[m.from] = 0;
+    for (const c of m.caps) next[c] = 0;
+    next[to] = to >> 3 === farRow(side) ? side + side : piece;
+    return { b: next, side: -side };
   }
 
   // How good a position is for the side to move, in hundredths of a man.
@@ -2336,61 +2336,61 @@ function checkersCore(now = Date.now) {
     const known = new Map();
     const liked = Array(4096).fill(0);
     const code = m => (m.from << 6) | m.path.at(-1);
-    return function search(p, d, a, z, ply) {
+    return function search(position, ahead, alpha, beta, ply) {
       if (late?.()) return 0;
-      const list = moves(p);
+      const list = moves(position);
       if (!list.length) return ply - 10000;
-      if (d <= 0 && !list[0].caps.length) return worth(p);
-      const id = key(p);
+      if (ahead <= 0 && !list[0].caps.length) return worth(position);
+      const id = key(position);
       const was = known.get(id);
       const v = was && fromHere(was.v, -ply);
-      if (was?.d >= d && [v <= a, true, v >= z][was.kind + 1]) return v;
+      if (was?.d >= ahead && [v <= alpha, true, v >= beta][was.kind + 1]) return v;
       const rank = m => (code(m) === was?.best ? Infinity : m.caps.length * 1e9 + liked[code(m)]);
       list.sort((x, y) => rank(y) - rank(x));
       let top = -Infinity;
       let best;
       for (const m of list) {
-        const v = -search(play(p, m), d - 1, -z, -Math.max(a, top), ply + 1);
+        const v = -search(play(position, m), ahead - 1, -beta, -Math.max(alpha, top), ply + 1);
         if (v > top) {
           top = v;
           best = code(m);
         }
-        if (top >= z) {
-          liked[best] += d * d;
+        if (top >= beta) {
+          liked[best] += ahead * ahead;
           break;
         }
       }
-      known.set(id, { d, v: fromHere(top, ply), kind: top >= z ? 1 : top <= a ? -1 : 0, best });
+      known.set(id, { d: ahead, v: fromHere(top, ply), kind: top >= beta ? 1 : top <= alpha ? -1 : 0, best });
       return top;
     };
   }
 
-  const look = (p, depth) => searcher()(p, depth, -Infinity, Infinity, 0);
+  const look = (position, depth) => searcher()(position, depth, -Infinity, Infinity, 0);
 
   // The computer's move. It looks one move deeper at a time until its depth or its time runs out.
   // seen: keys of positions already played, which it avoids repeating. seed: makes its slips repeatable.
-  function think(p, level, seen, seed) {
+  function think(position, level, seen, seed) {
     const { depth, ms, noise } = LEVELS[level];
     const end = now() + ms;
-    let s = seed;
+    let dice = seed;
     let count = 0;
     let late = false;
     const random = () => {
-      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-      return s / 4294967296;
+      dice = (Math.imul(dice, 1664525) + 1013904223) >>> 0;
+      return dice / 4294967296;
     };
     const search = searcher(() => {
       if (++count % 256 === 0 && now() > end) late = true;
       return late;
     });
-    let root = moves(p).map(m => ({ m, v: 0, bias: (random() - 0.5) * 2 * noise }));
+    let root = moves(position).map(m => ({ m, v: 0, bias: (random() - 0.5) * 2 * noise }));
     let reached = 0;
     if (root.length < 2) return { move: root[0]?.m ?? null, depth: 0, score: 0, count };
     for (let d = 1; d <= depth; d++) {
       let a = -Infinity;
       const next = [];
       for (const { m, bias } of root) {
-        const n = play(p, m);
+        const n = play(position, m);
         const again = seen.includes(key(n));
         const v = (again ? -search(n, d - 1, -Infinity, Infinity, 1) * 0.2 : -search(n, d - 1, -Infinity, 2 * noise - a, 1)) + bias;
         next.push({ m, bias, v });
@@ -2408,14 +2408,14 @@ function checkersCore(now = Date.now) {
   function lots(pick) {
     for (;;) {
       const list = [];
-      let p = start();
+      let position = start();
       for (let k = 0; k < 3; k++) {
-        const all = moves(p);
+        const all = moves(position);
         const m = all[pick(all.length)];
         list.push(m);
-        p = play(p, m);
+        position = play(position, m);
       }
-      if (Math.abs(look(p, 6)) <= 20) return list;
+      if (Math.abs(look(position, 6)) <= 20) return list;
     }
   }
 
@@ -2447,16 +2447,16 @@ function checkersGame(core) {
   const sameMove = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   function replay(list, meta) {
     const p = core.start();
-    const n = { ...meta, list: [], p, seen: [core.key(p)], quiet: 0, turn: 0 };
-    for (const m of list) advance(n, m);
-    return n;
+    const game = { ...meta, list: [], p, seen: [core.key(p)], quiet: 0, turn: 0 };
+    for (const m of list) advance(game, m);
+    return game;
   }
-  function advance(n, m) {
-    n.quiet = m.caps.length || Math.abs(n.p.b[m.from]) === 1 ? 0 : n.quiet + 1;
-    n.p = core.play(n.p, m);
-    n.seen.push(core.key(n.p));
-    n.list.push(m);
-    n.turn = 1 - n.turn;
+  function advance(game, m) {
+    game.quiet = m.caps.length || Math.abs(game.p.b[m.from]) === 1 ? 0 : game.quiet + 1;
+    game.p = core.play(game.p, m);
+    game.seen.push(core.key(game.p));
+    game.list.push(m);
+    game.turn = 1 - game.turn;
   }
   // lot: how many of the first moves were drawn by lot, and so can't be taken back.
   const meta = ({ two, level, me, lot }) => ({
@@ -2468,24 +2468,25 @@ function checkersGame(core) {
   // A saved game, checked move by move, or null if it isn't one worth going back to.
   function restore(saved) {
     if (!Array.isArray(saved?.list) || !saved.list.length) return null;
-    const n = replay([], meta(saved));
+    const game = replay([], meta(saved));
     for (const m of saved.list) {
-      if (!core.moves(n.p).some(k => sameMove(k, m))) return null;
-      advance(n, m);
+      if (!core.moves(game.p).some(k => sameMove(k, m))) return null;
+      advance(game, m);
     }
-    return n;
+    return game;
   }
   // How the game has ended: { winner: 0, 1 or null for a draw, why }, or null while it goes on.
-  function verdict(n) {
-    if (!core.moves(n.p).length) return { winner: 1 - n.turn, why: n.p.b.some(v => Math.sign(v) === n.p.side) ? 'blocked' : 'gone' };
-    if (n.seen.filter(k => k === n.seen.at(-1)).length > 2) return { winner: null, why: 'repeated' };
-    return n.quiet > 79 ? { winner: null, why: 'quiet' } : null;
+  function verdict(game) {
+    if (!core.moves(game.p).length)
+      return { winner: 1 - game.turn, why: game.p.b.some(v => Math.sign(v) === game.p.side) ? 'blocked' : 'gone' };
+    if (game.seen.filter(k => k === game.seen.at(-1)).length > 2) return { winner: null, why: 'repeated' };
+    return game.quiet > 79 ? { winner: null, why: 'quiet' } : null;
   }
   // How many moves are left after taking one back: against the computer, back to the player's own turn. -1 if there is nothing to take back.
-  function undoTo(n) {
-    const last = n.list.length - 1;
-    const to = n.two || last % 2 === n.me ? last : last - 1;
-    return to < n.lot ? -1 : to;
+  function undoTo(game) {
+    const last = game.list.length - 1;
+    const to = game.two || last % 2 === game.me ? last : last - 1;
+    return to < game.lot ? -1 : to;
   }
   return { replay, advance, restore, verdict, undoTo, sameMove };
 }
@@ -2522,7 +2523,7 @@ function checkersMind(core, learned, now = Date.now) {
   const COUNT = EXTRA + 4;
   const seenIn = IN.map(list => Int32Array.from(list.flat()));
 
-  const b = new Int8Array(32);
+  const board = new Int8Array(32);
   const shape = new Int32Array(SHAPES.length);
   const left = new Int32Array(5); // left[2 + piece]: how many there are
   let hashA = 0;
@@ -2535,15 +2536,15 @@ function checkersMind(core, learned, now = Date.now) {
     r_ ^= r_ << 5;
     return r_ | 0;
   };
-  const ZA = Int32Array.from({ length: 32 * 5 }, rnd);
-  const ZB = Int32Array.from({ length: 32 * 5 }, rnd);
+  const CODE_A = Int32Array.from({ length: 32 * 5 }, rnd);
+  const CODE_B = Int32Array.from({ length: 32 * 5 }, rnd);
   const TURN = rnd();
-  function set(s, piece) {
-    const was = b[s];
+  function set(square, piece) {
+    const was = board[square];
     const digit = (piece === 1 ? 1 : piece === -1 ? 2 : 0) - (was === 1 ? 1 : was === -1 ? 2 : 0);
     // Stryker disable ConditionalExpression: adding nothing only takes longer
     if (digit) {
-      const list = seenIn[s];
+      const list = seenIn[square];
       for (let k = list.length; k;) {
         k -= 2;
         shape[list[k]] += digit * list[k + 1];
@@ -2551,22 +2552,22 @@ function checkersMind(core, learned, now = Date.now) {
     }
     // Stryker restore ConditionalExpression
     if (was) {
-      hashA ^= ZA[s * 5 + was + 2];
-      hashB ^= ZB[s * 5 + was + 2];
+      hashA ^= CODE_A[square * 5 + was + 2];
+      hashB ^= CODE_B[square * 5 + was + 2];
       left[was + 2]--;
     }
     if (piece) {
-      hashA ^= ZA[s * 5 + piece + 2];
-      hashB ^= ZB[s * 5 + piece + 2];
+      hashA ^= CODE_A[square * 5 + piece + 2];
+      hashB ^= CODE_B[square * 5 + piece + 2];
       left[piece + 2]++;
     }
     if (learned) {
-      if (was === 2) kings -= learned[KINGS + s];
-      else if (was === -2) kings += learned[KINGS + 31 - s];
-      if (piece === 2) kings += learned[KINGS + s];
-      else if (piece === -2) kings -= learned[KINGS + 31 - s];
+      if (was === 2) kings -= learned[KINGS + square];
+      else if (was === -2) kings += learned[KINGS + 31 - square];
+      if (piece === 2) kings += learned[KINGS + square];
+      else if (piece === -2) kings -= learned[KINGS + 31 - square];
     }
-    b[s] = piece;
+    board[square] = piece;
   }
   function load({ b: from }) {
     for (const s of SQUARES) set(s, from[full(s)]);
@@ -2601,10 +2602,10 @@ function checkersMind(core, learned, now = Date.now) {
     for (let way = piece === -1 ? 2 : 0, stop = piece === 1 ? 2 : 4; way < stop; way++) {
       const over = NEXT[at * 4 + way];
       // Stryker disable EqualityOperator,ArithmeticOperator: nobody can jump over square 0, in a corner; and only the sign counts
-      if (over < 0 || b[over] * piece >= 0 || (caps >>> over) & 1) continue;
+      if (over < 0 || board[over] * piece >= 0 || (caps >>> over) & 1) continue;
       // Stryker restore EqualityOperator,ArithmeticOperator
       const to = NEXT[over * 4 + way];
-      if (to < 0 || (b[to] && to !== from)) continue;
+      if (to < 0 || (board[to] && to !== from)) continue;
       more = true;
       hop(from, to, piece, caps | (1 << over));
     }
@@ -2618,19 +2619,19 @@ function checkersMind(core, learned, now = Date.now) {
   function list(side) {
     const start = end;
     // Stryker disable EqualityOperator,ArithmeticOperator: there is nothing on an empty square or past the last, and only the sign counts
-    for (let s = 0; s < 32; s++) if (b[s] * side > 0) hop(s, s, b[s], 0);
+    for (let s = 0; s < 32; s++) if (board[s] * side > 0) hop(s, s, board[s], 0);
     // Stryker restore EqualityOperator,ArithmeticOperator
     if (end > start) return true;
     // Stryker disable EqualityOperator: there is nothing past the last square
     for (let s = 0; s < 32; s++) {
       // Stryker restore EqualityOperator
-      const piece = b[s];
+      const piece = board[s];
       // Stryker disable ArithmeticOperator: only the sign counts
       if (piece * side <= 0) continue;
       // Stryker restore ArithmeticOperator
       for (let way = piece === -1 ? 2 : 0, stop = piece === 1 ? 2 : 4; way < stop; way++) {
         const to = NEXT[s * 4 + way];
-        if (to >= 0 && !b[to]) {
+        if (to >= 0 && !board[to]) {
           FROM[end] = s;
           TO[end] = to;
           CAPS[end++] = 0;
@@ -2657,13 +2658,13 @@ function checkersMind(core, learned, now = Date.now) {
 
   function turn(i, side) {
     // makes move i; back() takes it back
-    const piece = b[FROM[i]];
+    const piece = board[FROM[i]];
     const to = TO[i];
     lost[i] = piece;
     set(FROM[i], 0);
     for (let caps = CAPS[i]; caps; caps &= caps - 1) {
       const s = 31 - Math.clz32(caps & -caps);
-      taken[takenEnd++] = b[s];
+      taken[takenEnd++] = board[s];
       set(s, 0);
     }
     set(to, to >> 2 === (side === 1 ? 0 : 7) ? side * 2 : piece);
@@ -2680,7 +2681,7 @@ function checkersMind(core, learned, now = Date.now) {
   }
 
   // The value for `side` of looking d moves ahead, as far as it lies between a and z. Jumps are always followed to the end.
-  function search(side, d, a, z, ply) {
+  function search(side, ahead, alpha, beta, ply) {
     // Stryker disable EqualityOperator: a moment sooner or later is all the same
     if ((++count & 1023) === 0 && now() > stop) late = true;
     // Stryker restore EqualityOperator
@@ -2689,7 +2690,7 @@ function checkersMind(core, learned, now = Date.now) {
     const jumps = list(side);
     const size = end - start;
     if (!size) return ply - WIN;
-    if (d <= 0 && !jumps) {
+    if (ahead <= 0 && !jumps) {
       end = start;
       return worth(side);
     }
@@ -2705,11 +2706,11 @@ function checkersMind(core, learned, now = Date.now) {
     path[ply] = here;
     const slot = here >>> 13;
     const known = lock[slot] === hashB;
-    if (known && depth[slot] >= d) {
+    if (known && depth[slot] >= ahead) {
       // Stryker disable EqualityOperator: no position is worth exactly that
       const v = value[slot] > WIN - 200 ? value[slot] - ply : value[slot] < 200 - WIN ? value[slot] + ply : value[slot];
       // Stryker restore EqualityOperator
-      if (kind[slot] === 0 || (kind[slot] === 1 ? v >= z : v <= a)) {
+      if (kind[slot] === 0 || (kind[slot] === 1 ? v >= beta : v <= alpha)) {
         end = start;
         return v;
       }
@@ -2722,53 +2723,53 @@ function checkersMind(core, learned, now = Date.now) {
     // Stryker restore EqualityOperator
     let top = -Infinity;
     let best;
-    const low = a;
-    const next = jumps && size === 1 ? d : d - 1;
+    const low = alpha;
+    const next = jumps && size === 1 ? ahead : ahead - 1;
     const last = end; // a forced jump costs no depth
-    for (let n = 0; n < size; n++) {
-      let i = start + n;
+    for (let nth = 0; nth < size; nth++) {
+      let i = start + nth;
       for (let j = i + 1; j < last; j++) if (RANK[j] > RANK[i]) i = j;
-      const f = FROM[i];
-      const t = TO[i];
+      const from = FROM[i];
+      const to = TO[i];
       const c = CAPS[i];
-      FROM[i] = FROM[start + n];
-      TO[i] = TO[start + n];
-      CAPS[i] = CAPS[start + n];
-      RANK[i] = RANK[start + n];
-      i = start + n;
-      FROM[i] = f;
-      TO[i] = t;
+      FROM[i] = FROM[start + nth];
+      TO[i] = TO[start + nth];
+      CAPS[i] = CAPS[start + nth];
+      RANK[i] = RANK[start + nth];
+      i = start + nth;
+      FROM[i] = from;
+      TO[i] = to;
       CAPS[i] = c;
       turn(i, side);
-      let v;
-      if (!n) v = -search(-side, next, -z, -a, ply + 1);
+      let score;
+      if (!nth) score = -search(-side, next, -beta, -alpha, ply + 1);
       else {
         // the rest need only be shown to be worse, and late ones with less care
-        const less = !jumps && n > 3 && d > 2 ? 1 + (n > 7) : 0;
-        v = -search(-side, next - less, -a - 1, -a, ply + 1);
-        if (v > a && less) v = -search(-side, next, -a - 1, -a, ply + 1);
-        if (v > a && v < z) v = -search(-side, next, -z, -a, ply + 1);
+        const less = !jumps && nth > 3 && ahead > 2 ? 1 + (nth > 7) : 0;
+        score = -search(-side, next - less, -alpha - 1, -alpha, ply + 1);
+        if (score > alpha && less) score = -search(-side, next, -alpha - 1, -alpha, ply + 1);
+        if (score > alpha && score < beta) score = -search(-side, next, -beta, -alpha, ply + 1);
       }
       back(i);
       if (late) {
         end = start;
         return 0;
       }
-      if (v > top) {
-        top = v;
-        best = (f << 5) | t;
+      if (score > top) {
+        top = score;
+        best = (from << 5) | to;
       }
-      a = Math.max(a, v);
-      if (a >= z) {
-        if (!jumps) liked[best] += d * d;
+      alpha = Math.max(alpha, score);
+      if (alpha >= beta) {
+        if (!jumps) liked[best] += ahead * ahead;
         break;
       }
     }
     end = start;
     lock[slot] = hashB;
-    depth[slot] = Math.max(d, 0);
+    depth[slot] = Math.max(ahead, 0);
     bestMove[slot] = best;
-    kind[slot] = top >= z ? 1 : top <= low ? -1 : 0;
+    kind[slot] = top >= beta ? 1 : top <= low ? -1 : 0;
     // Stryker disable EqualityOperator: no position is worth exactly that
     value[slot] = top > WIN - 200 ? top + ply : top < 200 - WIN ? top - ply : top;
     // Stryker restore EqualityOperator
@@ -2777,22 +2778,22 @@ function checkersMind(core, learned, now = Date.now) {
 
   // Every move with its value, best first: looks one move deeper at a time until `deepest` or until the time runs out.
   // seen: keys of positions already played, which count for little, so that it gets on with the game.
-  function rate(p, { ms, deepest, seen, exact }) {
-    const side = p.side;
-    const all = core.moves(p);
+  function rate(position, { ms, deepest, seen, exact }) {
+    const side = position.side;
+    const all = core.moves(position);
     const code = m => {
       let caps = 0;
       for (const c of m.caps) caps |= 1 << small(c);
       return [small(m.from), small(m.path.at(-1)), caps];
     };
-    load(p);
+    load(position);
     liked.fill(0);
     end = takenEnd = count = 0;
     late = false;
     stop = now() + ms;
-    let root = all.map(m => ({ m, v: 0, again: seen.includes(core.key(core.play(p, m))) }));
+    let root = all.map(m => ({ m, v: 0, again: seen.includes(core.key(core.play(position, m))) }));
     let reached = 0;
-    for (let d = 1; d <= deepest && root.length && !(root.length === 1 && d > 1); d++) {
+    for (let ahead = 1; ahead <= deepest && root.length && !(root.length === 1 && ahead > 1); ahead++) {
       let a = -Infinity;
       const next = [];
       for (const { m, again } of root) {
@@ -2800,7 +2801,7 @@ function checkersMind(core, learned, now = Date.now) {
         end = 1;
         path[0] = hashA ^ (side === 1 ? 0 : TURN);
         turn(0, side);
-        let v = -search(-side, d - 1, -Infinity, exact || again ? Infinity : -a, 1);
+        let v = -search(-side, ahead - 1, -Infinity, exact || again ? Infinity : -a, 1);
         back(0);
         if (again) v = Math.round(v * 0.2);
         next.push({ m, v, again });
@@ -2808,7 +2809,7 @@ function checkersMind(core, learned, now = Date.now) {
       }
       if (late) break;
       root = next.sort((x, y) => y.v - x.v);
-      reached = d;
+      reached = ahead;
       // Stryker disable EqualityOperator: no position is worth exactly that
       if (Math.abs(root[0].v) > WIN - 200) break; // won or lost for certain
     }
@@ -2816,21 +2817,21 @@ function checkersMind(core, learned, now = Date.now) {
     return { rated: root, depth: reached, count };
   }
   // luck: a number from 0 up to 1. With it, one of the moves that are nearly as good as the best is played, so that games differ.
-  function think(p, { ms, deepest = 60, seen, luck }) {
+  function think(position, { ms, deepest = 60, seen, luck }) {
     // Stryker disable EqualityOperator: exactly four less is neither here nor there
     const vary = luck !== undefined;
-    const { rated, depth: d, count: n } = rate(p, { ms, deepest, seen, exact: vary });
+    const { rated, depth: d, count: n } = rate(position, { ms, deepest, seen, exact: vary });
     const good = rated.filter(r => r.v > rated[0].v - 4);
     const pick = rated[vary ? Math.floor(luck * good.length) : 0];
     // Stryker restore EqualityOperator
     return { move: pick?.m ?? null, score: pick?.v ?? 0, depth: d, count: n };
   }
   // For learning: what a position is made of. The numbers in `learned` that it adds up, with the sign each has for side 1.
-  function parts(p) {
-    load(p);
+  function parts(position) {
+    load(position);
     const on = [];
     for (let n = 0; n < SHAPES.length; n++) on.push(n * EACH + shape[n]);
-    return { on, b: b.slice(), left: left.slice() };
+    return { on, b: board.slice(), left: left.slice() };
   }
   return {
     think,
@@ -3307,7 +3308,7 @@ const savedGame = () => (FIXED_SEED ? null : goodSave(saved.get('state', null)))
 function finish(result, title, detail) {
   hush();
   saved.remove_('state');
-  if (!g.two) {
+  if (!game.two) {
     const t = (tally[tallyKey()] ??= [0, 0, 0]);
     t[result > 0 ? 0 : result < 0 ? 1 : 2]++;
     if (!FIXED_SEED) saved.set('tally', tally);
@@ -3376,9 +3377,9 @@ function resign() {
   hush();
   scenes = [];
   layout();
-  const loser = g.two ? g.turn : g.me;
+  const loser = game.two ? game.turn : game.me;
   const name = SIDES[loser];
-  finish(g.two ? 1 : -1, g.two ? winsTitle(1 - loser) : say('resigned'), say('gaveUp', { who: name }));
+  finish(game.two ? 1 : -1, game.two ? winsTitle(1 - loser) : say('resigned'), say('gaveUp', { who: name }));
 }
 // ---- Checkers ------------------------------------------------------------------------------------
 const SIDE_CSS = [PALETTE.red, '#' + PALE.getHexString()];
@@ -3407,7 +3408,7 @@ function work(job) {
 
 const threadSource = () =>
   `${checkersCore}\n${checkersMind}\n${mindNumbers}\nconst core = checkersCore(), LEARNED = '${LEARNED}'; let mind = null;\n${work}`;
-let g = null;
+let game = null;
 let views = new Map();
 let at = { r: 5, c: 2 };
 let sel = null;
@@ -3421,15 +3422,15 @@ let inlaid;
 let rings = [];
 let dots = [];
 let lastMarks = [];
-let M2;
+let matrix;
 let moving = true;
 let told = '';
 const X = c => c - 3.5;
 const Z = r => r - 3.5;
-const flipped = () => !g.two && g.me === 1;
+const flipped = () => !game.two && game.me === 1;
 const last = a => a[a.length - 1];
 function buildDisc() {
-  const p = [
+  const profile = [
     [0, 0],
     [0.38, 0],
     [0.42, 0.03],
@@ -3443,7 +3444,7 @@ function buildDisc() {
     [0.15, 0.155],
     [0, 0.155],
   ].map(([x, y]) => new THREE.Vector2(x, y));
-  return new THREE.LatheGeometry(p, 48);
+  return new THREE.LatheGeometry(profile, 48);
 }
 
 function buildCrown() {
@@ -3492,10 +3493,15 @@ function build() {
   faceMesh.castShadow = false;
   discs = buildDisc();
   crown = buildCrown();
-  M2 = [matte(PALETTE.red, 0.45), matte(PALE, 0.45)];
-  M2.ring = matte(RING_CSS, 0.35);
+  matrix = [matte(PALETTE.red, 0.45), matte(PALE, 0.45)];
+  matrix.ring = matte(RING_CSS, 0.35);
   inlaid = new THREE.RingGeometry(0.256, 0.304, 40);
-  M2.gold = new THREE.MeshStandardMaterial({ color: PALETTE.yellow, roughness: 0.3, emissive: PALETTE.yellow, emissiveIntensity: 0.35 });
+  matrix.gold = new THREE.MeshStandardMaterial({
+    color: PALETTE.yellow,
+    roughness: 0.3,
+    emissive: PALETTE.yellow,
+    emissiveIntensity: 0.35,
+  });
   const flat = (geometry, color, y, opacity = 1) => {
     const m = put(board, geometry, new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity }), 0, y, 0, false);
     m.rotation.x = -Math.PI / 2;
@@ -3520,13 +3526,13 @@ function resized() {
 
 // Red's pieces carry an inlaid ring, so the sides are told apart where a theme makes them two shades of one colour.
 function inlay(d, y) {
-  if (!d.userData.side) put(d, inlaid, M2.ring, 0, y + 0.158, 0, false).rotation.x = -Math.PI / 2;
+  if (!d.userData.side) put(d, inlaid, matrix.ring, 0, y + 0.158, 0, false).rotation.x = -Math.PI / 2;
 }
 
 function disc(piece) {
   const d = new THREE.Group();
   const side = piece > 0 ? 0 : 1;
-  put(d, discs, M2[side]);
+  put(d, discs, matrix[side]);
   d.userData.side = side;
   inlay(d, 0);
   if (Math.abs(piece) === 2) crownDisc(d);
@@ -3536,9 +3542,9 @@ function disc(piece) {
 function crownDisc(d) {
   if (d.userData.king) return;
   d.userData.king = true;
-  put(d, discs, M2[d.userData.side], 0, 0.19, 0);
+  put(d, discs, matrix[d.userData.side], 0, 0.19, 0);
   inlay(d, 0.19);
-  put(d, crown, M2.gold, 0, 0.37, 0.02).rotation.y = flipped() ? Math.PI : 0;
+  put(d, crown, matrix.gold, 0, 0.37, 0.02).rotation.y = flipped() ? Math.PI : 0;
 }
 
 const trayAt = (side, n) => [
@@ -3551,7 +3557,7 @@ function layout() {
   views = new Map();
   board.rotation.y = flipped() ? Math.PI : 0;
   const out = [12, 12];
-  g.p.b.forEach((piece, i) => {
+  game.p.b.forEach((piece, i) => {
     if (!piece) return;
     const d = disc(piece);
     d.userData.piece = true;
@@ -3560,7 +3566,7 @@ function layout() {
     views.set(i, d);
     out[piece > 0 ? 0 : 1]--;
   });
-  g.out = out;
+  game.out = out;
   out.forEach((n, side) => {
     for (let k = 0; k < n; k++) {
       const d = disc(side ? -1 : 1);
@@ -3573,14 +3579,14 @@ function layout() {
 
 const { replay, advance, restore: goodSave, verdict, undoTo, sameMove } = checkersGame(core);
 const keep = () => {
-  if (!FIXED_SEED) saved.set('state', { list: g.list, two: g.two, level: g.level, me: g.me, lot: g.lot });
+  if (!FIXED_SEED) saved.set('state', { list: game.list, two: game.two, level: game.level, me: game.me, lot: game.lot });
 };
 
 function reset() {
   hush();
   scenes = [];
   const old = savedGame();
-  g =
+  game =
     (!fresh && old) ||
     replay(opt.lot ? core.lots(n => Math.floor(random() * n)) : [], { two: opt.two, level: opt.level, me: opt.side, lot: opt.lot ? 3 : 0 });
   look = null;
@@ -3596,77 +3602,84 @@ function reset() {
   nextTurn();
 }
 
-const mine = () => g.two || g.turn === g.me;
+const mine = () => game.two || game.turn === game.me;
 function nextTurn() {
-  g.moves = core.moves(g.p);
+  game.moves = core.moves(game.p);
   sel = null;
   way = [];
   hint = null;
 }
 
 function over() {
-  const end = verdict(g);
+  const end = verdict(game);
   if (!end) return false;
   const { winner } = end;
-  const why = say(end.why, { who: SIDES[g.turn] });
+  const why = say(end.why, { who: SIDES[game.turn] });
   if (winner === null) finish(0, say('drawn'), why);
   else
     finish(
-      g.two || winner === g.me ? 1 : -1,
-      g.two ? winsTitle(winner) : say(winner === g.me ? 'victory' : 'defeat'),
-      say('after', { why, n: g.list.length }),
+      game.two || winner === game.me ? 1 : -1,
+      game.two ? winsTitle(winner) : say(winner === game.me ? 'victory' : 'defeat'),
+      say('after', { why, n: game.list.length }),
     );
   return true;
 }
 
-function commit(m) {
-  const d = views.get(m.from);
-  const turn = g.turn;
-  const before = g.p.b[m.from];
-  let from = m.from;
+function commit(move) {
+  const disc = views.get(move.from);
+  const turn = game.turn;
+  const before = game.p.b[move.from];
+  let from = move.from;
   sel = hint = null;
   way = [];
-  g.moves = [];
-  views.delete(m.from);
-  m.path.forEach((to, n) => {
+  game.moves = [];
+  views.delete(move.from);
+  move.path.forEach((to, leg) => {
     const a = [X(from & 7), Z(from >> 3)];
     const b = [X(to & 7), Z(to >> 3)];
-    const cap = m.caps[n];
+    const cap = move.caps[leg];
     step(
       cap === undefined ? 0.2 : 0.27,
       k => {
         const e = k * k * (3 - 2 * k);
-        d.position.set(a[0] + (b[0] - a[0]) * e, Math.sin(k * Math.PI) * (cap === undefined ? 0.18 : 0.95), a[1] + (b[1] - a[1]) * e);
+        disc.position.set(a[0] + (b[0] - a[0]) * e, Math.sin(k * Math.PI) * (cap === undefined ? 0.18 : 0.95), a[1] + (b[1] - a[1]) * e);
       },
       () => {
-        noise(0.05, 0.3, 1500 + n * 300);
-        sound(170 + n * 40, 0.07, 'triangle', 110, 0.2);
+        noise(0.05, 0.3, 1500 + leg * 300);
+        sound(170 + leg * 40, 0.07, 'triangle', 110, 0.2);
         if (cap === undefined) return;
         const v = views.get(cap);
         views.delete(cap);
         shake = 0.12;
-        sound(330 * 1.19 ** n, 0.12, 'triangle', 330 * 1.19 ** n, 0.12);
-        flying.push({ v, from: v.position.clone(), to: new THREE.Vector3(...trayAt(1 - turn, g.out[1 - turn]++)), t: -0.02 * n });
+        sound(330 * 1.19 ** leg, 0.12, 'triangle', 330 * 1.19 ** leg, 0.12);
+        flying.push({ v, from: v.position.clone(), to: new THREE.Vector3(...trayAt(1 - turn, game.out[1 - turn]++)), t: -0.02 * leg });
       },
     );
     from = to;
   });
-  tell(say(m.caps.length ? 'took' : 'moved', { who: SIDES[turn], from: square(m.from), to: square(last(m.path)), n: m.caps.length }));
-  advance(g, m);
-  const crowned = Math.abs(g.p.b[last(m.path)]) === 2 && Math.abs(before) === 1;
-  if (crowned) tell(say('crowned', { who: SIDES[turn], at: square(last(m.path)) }));
-  views.set(from, d);
+  tell(
+    say(move.caps.length ? 'took' : 'moved', {
+      who: SIDES[turn],
+      from: square(move.from),
+      to: square(last(move.path)),
+      n: move.caps.length,
+    }),
+  );
+  advance(game, move);
+  const crowned = Math.abs(game.p.b[last(move.path)]) === 2 && Math.abs(before) === 1;
+  if (crowned) tell(say('crowned', { who: SIDES[turn], at: square(last(move.path)) }));
+  views.set(from, disc);
   if (crowned)
     step(
       0.35,
       k => {
-        d.rotation.y = k * Math.PI * 2;
-        d.position.y = Math.sin(k * Math.PI) * 0.5;
-        if (k > 0.5) crownDisc(d);
+        disc.rotation.y = k * Math.PI * 2;
+        disc.position.y = Math.sin(k * Math.PI) * 0.5;
+        if (k > 0.5) crownDisc(disc);
       },
       () => {
-        d.rotation.y = 0;
-        crownDisc(d);
+        disc.rotation.y = 0;
+        crownDisc(disc);
         [660, 880, 1100].forEach((f, i) => setTimeout(() => sound(f, 0.16, 'triangle', f, 0.12), i * 70));
       },
     );
@@ -3674,8 +3687,8 @@ function commit(m) {
     nextTurn();
     if (!over()) {
       keep();
-      if (g.moves[0].caps.length && mine() && !g.told) {
-        g.told = true;
+      if (game.moves[0].caps.length && mine() && !game.told) {
+        game.told = true;
         herald(say('mustJump'), 1.8);
       }
     }
@@ -3695,9 +3708,9 @@ const standing = () =>
         say('stand', {
           who: SIDES[s > 0 ? 0 : 1],
           list: listed(
-            [...g.p.b.keys()]
-              .filter(i => g.p.b[i] * s > 0)
-              .map(i => (Math.abs(g.p.b[i]) === 2 ? say('withKing', { at: square(i) }) : square(i))),
+            [...game.p.b.keys()]
+              .filter(i => game.p.b[i] * s > 0)
+              .map(i => (Math.abs(game.p.b[i]) === 2 ? say('withKing', { at: square(i) }) : square(i))),
             LANG,
           ),
         }),
@@ -3706,11 +3719,11 @@ const standing = () =>
     LANG,
   );
 function readOut(idle) {
-  const froms = new Set(g.moves.map(m => m.from));
+  const froms = new Set(game.moves.map(m => m.from));
   const lands = new Set(sel === null ? [] : open().flatMap(m => [m.path[way.length], last(m.path)]));
   mirror(
     say('board'),
-    g.p.b.map((v, i) =>
+    game.p.b.map((v, i) =>
       listed(
         [
           square(i),
@@ -3739,19 +3752,19 @@ const resting = () => state === 'playing' && !moving;
 // After a game: the moves that cost most, one at a time, on the board as it stood.
 let look = null;
 function review() {
-  if (!g.list.length || waiting) return;
+  if (!game.list.length || waiting) return;
   const was = state;
-  const whole = g;
-  const who = g.two ? 0 : g.me;
+  const whole = game;
+  const who = game.two ? 0 : game.me;
   put_('over-best', say('reviewWait'));
-  ask({ review: g.list, who, lot: g.lot }, async list => {
-    if (g !== whole || state !== was) return;
+  ask({ review: game.list, who, lot: game.lot }, async list => {
+    if (game !== whole || state !== was) return;
     if (!list.length) {
       put_('over-best', say('reviewNone'));
       tell(say('reviewNone'));
       return;
     }
-    if (g.two) list = [...list];
+    if (game.two) list = [...list];
     put_('over-best', '');
     look = { list, k: 0, whole, was };
     show('playing');
@@ -3762,7 +3775,7 @@ function review() {
 function turnTo(k) {
   look.k = clamp(k, 0, look.list.length - 1);
   const { n, move, better, cost } = look.list[look.k];
-  g = replay(look.whole.list.slice(0, n), look.whole);
+  game = replay(look.whole.list.slice(0, n), look.whole);
   layout();
   nextTurn();
   hint = better;
@@ -3788,7 +3801,7 @@ function browse() {
     if (wasPressed('cancel') || look.k === look.list.length - 1) {
       const { whole, was } = look;
       look = null;
-      g = whole;
+      game = whole;
       layout();
       nextTurn();
       show(was);
@@ -3802,7 +3815,7 @@ addEventListener('keydown', e => {
 });
 
 // Choosing a move: a piece, then where it lands. Only a jump that forks needs each landing pointed out.
-const from = i => g.moves.filter(m => m.from === i);
+const from = i => game.moves.filter(m => m.from === i);
 const open = () => (sel === null ? [] : from(sel).filter(m => way.every((s, n) => m.path[n] === s)));
 function press(i) {
   if ((sel !== null && i !== sel) || way.length) {
@@ -3825,30 +3838,30 @@ function press(i) {
     sound(520, 0.05, 'triangle', 640, 0.1);
     return;
   }
-  const own = g.p.b[i] * sideOf(g.turn) > 0;
+  const own = game.p.b[i] * sideOf(game.turn) > 0;
   if (own)
-    (urge(say(g.moves[0]?.caps.length ? 'otherJumps' : 'blockedPiece')),
-      herald(say(g.moves[0]?.caps.length ? 'otherJumps' : 'blockedPiece')));
+    (urge(say(game.moves[0]?.caps.length ? 'otherJumps' : 'blockedPiece')),
+      herald(say(game.moves[0]?.caps.length ? 'otherJumps' : 'blockedPiece')));
   sel = null;
   way = [];
   sound(150, 0.09, 'triangle', 110, 0.12);
 }
 
 function undo() {
-  const n = undoTo(g);
+  const n = undoTo(game);
   if (n < 0) return void sound(150, 0.09, 'triangle', 110, 0.12);
   hush();
   scenes = [];
   flying = [];
-  g = replay(g.list.slice(0, n), { two: g.two, level: g.level, me: g.me, lot: g.lot, told: g.told });
+  game = replay(game.list.slice(0, n), { two: game.two, level: game.level, me: game.me, lot: game.lot, told: game.told });
   layout();
   nextTurn();
-  if (g.list.length) keep();
+  if (game.list.length) keep();
   else saved.remove_('state');
   sound(400, 0.1, 'triangle', 280, 0.12);
 }
 
-const think = (level, done, ms) => ask({ p: g.p, level, ms, seen: g.seen, seed: 1 + Math.floor(random() * 1e9) }, done);
+const think = (level, done, ms) => ask({ p: game.p, level, ms, seen: game.seen, seed: 1 + Math.floor(random() * 1e9) }, done);
 function askHint() {
   if (!mine() || scenes.length || waiting || answer) return;
   think(
@@ -3876,7 +3889,7 @@ function update(dt) {
   hear();
   if (scenes.length || state !== 'playing') return;
   if (!mine()) {
-    if (!waiting && !answer) think(g.level, r => commit(g.moves.find(m => sameMove(m, r.move)) ?? g.moves[0]));
+    if (!waiting && !answer) think(game.level, r => commit(game.moves.find(m => sameMove(m, r.move)) ?? game.moves[0]));
     return;
   }
   if (wasPressed('hint')) return askHint();
@@ -3926,7 +3939,7 @@ function draw(dt) {
   const idle = playing && mine() && !scenes.length && !look;
   const pulse = 0.5 + 0.5 * Math.sin(clock * 5);
   music(110, [0, 2, 3, 5, 7, 9, 10], false, playing || state === 'title');
-  const froms = idle && sel === null ? [...new Set(g.moves.map(m => m.from))] : sel !== null ? [sel] : [];
+  const froms = idle && sel === null ? [...new Set(game.moves.map(m => m.from))] : sel !== null ? [sel] : [];
   rings.forEach((m, n) => {
     m.visible = n < froms.length;
     if (m.visible) {
@@ -3944,7 +3957,7 @@ function draw(dt) {
       m.scale.setScalar(hint && last(hint.path) === spots[n] ? 1.5 + 0.5 * pulse : 1);
     }
   });
-  const m = look ? look.list[look.k].move : last(g.list);
+  const m = look ? look.list[look.k].move : last(game.list);
   lastMarks.forEach((k, n) => {
     k.visible = !!m;
     if (m) {
@@ -3959,28 +3972,28 @@ function draw(dt) {
   if (!scenes.length) for (const [i, v] of views) if (i !== sel) v.position.y = damp(v.position.y, 0, 18, dt);
   document.body.classList.toggle('playing', playing);
   if (heraldTimer > 0 && (heraldTimer -= dt) <= 0) $('herald').classList.remove('show');
-  const name = SIDES[g.turn];
-  const text = look ? say('reviewing') : say(g.two ? 'turnOf' : mine() ? 'yourTurn' : 'thinks', { who: name });
+  const name = SIDES[game.turn];
+  const text = look ? say('reviewing') : say(game.two ? 'turnOf' : mine() ? 'yourTurn' : 'thinks', { who: name });
   put_('turn', text);
   if (!playing) heard = '';
   else if (heard !== text) {
     heard = text;
     tell(text);
   }
-  $('turn').dataset.side = g.turn;
-  put_('count', say('left', { a: SIDES[0], x: 12 - g.out[0], b: SIDES[1], y: 12 - g.out[1] }));
-  put_('foe', g.two ? say('twoPlayers') : LEVEL_NAMES[g.level]);
+  $('turn').dataset.side = game.turn;
+  put_('count', say('left', { a: SIDES[0], x: 12 - game.out[0], b: SIDES[1], y: 12 - game.out[1] }));
+  put_('foe', game.two ? say('twoPlayers') : LEVEL_NAMES[game.level]);
   put_(
     'tip',
     look
       ? `${look.text} · ← → X`
       : !idle
         ? ''
-        : say(way.length || sel !== null ? 'tipLand' : g.moves[0]?.caps.length ? 'tipJump' : 'tipPiece'),
+        : say(way.length || sel !== null ? 'tipLand' : game.moves[0]?.caps.length ? 'tipJump' : 'tipPiece'),
   );
   $('hint').disabled = $('undo').disabled = !!look;
-  $('review').hidden = !g.list.length;
-  const now = [g.list.length, sel, way.length, at.r, at.c, idle].join();
+  $('review').hidden = !game.list.length;
+  const now = [game.list.length, sel, way.length, at.r, at.c, idle].join();
   if (now !== told) {
     told = now;
     readOut(idle);

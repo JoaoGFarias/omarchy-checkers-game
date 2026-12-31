@@ -25,7 +25,7 @@ function work(job) {
 
 const threadSource = () =>
   `${checkersCore}\n${checkersMind}\n${mindNumbers}\nconst core = checkersCore(), LEARNED = '${LEARNED}'; let mind = null;\n${work}`;
-let g = null;
+let game = null;
 let views = new Map();
 let at = { r: 5, c: 2 };
 let sel = null;
@@ -39,15 +39,15 @@ let inlaid;
 let rings = [];
 let dots = [];
 let lastMarks = [];
-let M2;
+let matrix;
 let moving = true;
 let told = '';
 const X = c => c - 3.5;
 const Z = r => r - 3.5;
-const flipped = () => !g.two && g.me === 1;
+const flipped = () => !game.two && game.me === 1;
 const last = a => a[a.length - 1];
 function buildDisc() {
-  const p = [
+  const profile = [
     [0, 0],
     [0.38, 0],
     [0.42, 0.03],
@@ -61,7 +61,7 @@ function buildDisc() {
     [0.15, 0.155],
     [0, 0.155],
   ].map(([x, y]) => new THREE.Vector2(x, y));
-  return new THREE.LatheGeometry(p, 48);
+  return new THREE.LatheGeometry(profile, 48);
 }
 
 function buildCrown() {
@@ -110,10 +110,15 @@ function build() {
   faceMesh.castShadow = false;
   discs = buildDisc();
   crown = buildCrown();
-  M2 = [matte(PALETTE.red, 0.45), matte(PALE, 0.45)];
-  M2.ring = matte(RING_CSS, 0.35);
+  matrix = [matte(PALETTE.red, 0.45), matte(PALE, 0.45)];
+  matrix.ring = matte(RING_CSS, 0.35);
   inlaid = new THREE.RingGeometry(0.256, 0.304, 40);
-  M2.gold = new THREE.MeshStandardMaterial({ color: PALETTE.yellow, roughness: 0.3, emissive: PALETTE.yellow, emissiveIntensity: 0.35 });
+  matrix.gold = new THREE.MeshStandardMaterial({
+    color: PALETTE.yellow,
+    roughness: 0.3,
+    emissive: PALETTE.yellow,
+    emissiveIntensity: 0.35,
+  });
   const flat = (geometry, color, y, opacity = 1) => {
     const m = put(board, geometry, new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity }), 0, y, 0, false);
     m.rotation.x = -Math.PI / 2;
@@ -138,13 +143,13 @@ function resized() {
 
 // Red's pieces carry an inlaid ring, so the sides are told apart where a theme makes them two shades of one colour.
 function inlay(d, y) {
-  if (!d.userData.side) put(d, inlaid, M2.ring, 0, y + 0.158, 0, false).rotation.x = -Math.PI / 2;
+  if (!d.userData.side) put(d, inlaid, matrix.ring, 0, y + 0.158, 0, false).rotation.x = -Math.PI / 2;
 }
 
 function disc(piece) {
   const d = new THREE.Group();
   const side = piece > 0 ? 0 : 1;
-  put(d, discs, M2[side]);
+  put(d, discs, matrix[side]);
   d.userData.side = side;
   inlay(d, 0);
   if (Math.abs(piece) === 2) crownDisc(d);
@@ -154,9 +159,9 @@ function disc(piece) {
 function crownDisc(d) {
   if (d.userData.king) return;
   d.userData.king = true;
-  put(d, discs, M2[d.userData.side], 0, 0.19, 0);
+  put(d, discs, matrix[d.userData.side], 0, 0.19, 0);
   inlay(d, 0.19);
-  put(d, crown, M2.gold, 0, 0.37, 0.02).rotation.y = flipped() ? Math.PI : 0;
+  put(d, crown, matrix.gold, 0, 0.37, 0.02).rotation.y = flipped() ? Math.PI : 0;
 }
 
 const trayAt = (side, n) => [
@@ -169,7 +174,7 @@ function layout() {
   views = new Map();
   board.rotation.y = flipped() ? Math.PI : 0;
   const out = [12, 12];
-  g.p.b.forEach((piece, i) => {
+  game.p.b.forEach((piece, i) => {
     if (!piece) return;
     const d = disc(piece);
     d.userData.piece = true;
@@ -178,7 +183,7 @@ function layout() {
     views.set(i, d);
     out[piece > 0 ? 0 : 1]--;
   });
-  g.out = out;
+  game.out = out;
   out.forEach((n, side) => {
     for (let k = 0; k < n; k++) {
       const d = disc(side ? -1 : 1);
@@ -191,14 +196,14 @@ function layout() {
 
 const { replay, advance, restore: goodSave, verdict, undoTo, sameMove } = checkersGame(core);
 const keep = () => {
-  if (!FIXED_SEED) saved.set('state', { list: g.list, two: g.two, level: g.level, me: g.me, lot: g.lot });
+  if (!FIXED_SEED) saved.set('state', { list: game.list, two: game.two, level: game.level, me: game.me, lot: game.lot });
 };
 
 function reset() {
   hush();
   scenes = [];
   const old = savedGame();
-  g =
+  game =
     (!fresh && old) ||
     replay(opt.lot ? core.lots(n => Math.floor(random() * n)) : [], { two: opt.two, level: opt.level, me: opt.side, lot: opt.lot ? 3 : 0 });
   look = null;
@@ -214,77 +219,84 @@ function reset() {
   nextTurn();
 }
 
-const mine = () => g.two || g.turn === g.me;
+const mine = () => game.two || game.turn === game.me;
 function nextTurn() {
-  g.moves = core.moves(g.p);
+  game.moves = core.moves(game.p);
   sel = null;
   way = [];
   hint = null;
 }
 
 function over() {
-  const end = verdict(g);
+  const end = verdict(game);
   if (!end) return false;
   const { winner } = end;
-  const why = say(end.why, { who: SIDES[g.turn] });
+  const why = say(end.why, { who: SIDES[game.turn] });
   if (winner === null) finish(0, say('drawn'), why);
   else
     finish(
-      g.two || winner === g.me ? 1 : -1,
-      g.two ? winsTitle(winner) : say(winner === g.me ? 'victory' : 'defeat'),
-      say('after', { why, n: g.list.length }),
+      game.two || winner === game.me ? 1 : -1,
+      game.two ? winsTitle(winner) : say(winner === game.me ? 'victory' : 'defeat'),
+      say('after', { why, n: game.list.length }),
     );
   return true;
 }
 
-function commit(m) {
-  const d = views.get(m.from);
-  const turn = g.turn;
-  const before = g.p.b[m.from];
-  let from = m.from;
+function commit(move) {
+  const disc = views.get(move.from);
+  const turn = game.turn;
+  const before = game.p.b[move.from];
+  let from = move.from;
   sel = hint = null;
   way = [];
-  g.moves = [];
-  views.delete(m.from);
-  m.path.forEach((to, n) => {
+  game.moves = [];
+  views.delete(move.from);
+  move.path.forEach((to, leg) => {
     const a = [X(from & 7), Z(from >> 3)];
     const b = [X(to & 7), Z(to >> 3)];
-    const cap = m.caps[n];
+    const cap = move.caps[leg];
     step(
       cap === undefined ? 0.2 : 0.27,
       k => {
         const e = k * k * (3 - 2 * k);
-        d.position.set(a[0] + (b[0] - a[0]) * e, Math.sin(k * Math.PI) * (cap === undefined ? 0.18 : 0.95), a[1] + (b[1] - a[1]) * e);
+        disc.position.set(a[0] + (b[0] - a[0]) * e, Math.sin(k * Math.PI) * (cap === undefined ? 0.18 : 0.95), a[1] + (b[1] - a[1]) * e);
       },
       () => {
-        noise(0.05, 0.3, 1500 + n * 300);
-        sound(170 + n * 40, 0.07, 'triangle', 110, 0.2);
+        noise(0.05, 0.3, 1500 + leg * 300);
+        sound(170 + leg * 40, 0.07, 'triangle', 110, 0.2);
         if (cap === undefined) return;
         const v = views.get(cap);
         views.delete(cap);
         shake = 0.12;
-        sound(330 * 1.19 ** n, 0.12, 'triangle', 330 * 1.19 ** n, 0.12);
-        flying.push({ v, from: v.position.clone(), to: new THREE.Vector3(...trayAt(1 - turn, g.out[1 - turn]++)), t: -0.02 * n });
+        sound(330 * 1.19 ** leg, 0.12, 'triangle', 330 * 1.19 ** leg, 0.12);
+        flying.push({ v, from: v.position.clone(), to: new THREE.Vector3(...trayAt(1 - turn, game.out[1 - turn]++)), t: -0.02 * leg });
       },
     );
     from = to;
   });
-  tell(say(m.caps.length ? 'took' : 'moved', { who: SIDES[turn], from: square(m.from), to: square(last(m.path)), n: m.caps.length }));
-  advance(g, m);
-  const crowned = Math.abs(g.p.b[last(m.path)]) === 2 && Math.abs(before) === 1;
-  if (crowned) tell(say('crowned', { who: SIDES[turn], at: square(last(m.path)) }));
-  views.set(from, d);
+  tell(
+    say(move.caps.length ? 'took' : 'moved', {
+      who: SIDES[turn],
+      from: square(move.from),
+      to: square(last(move.path)),
+      n: move.caps.length,
+    }),
+  );
+  advance(game, move);
+  const crowned = Math.abs(game.p.b[last(move.path)]) === 2 && Math.abs(before) === 1;
+  if (crowned) tell(say('crowned', { who: SIDES[turn], at: square(last(move.path)) }));
+  views.set(from, disc);
   if (crowned)
     step(
       0.35,
       k => {
-        d.rotation.y = k * Math.PI * 2;
-        d.position.y = Math.sin(k * Math.PI) * 0.5;
-        if (k > 0.5) crownDisc(d);
+        disc.rotation.y = k * Math.PI * 2;
+        disc.position.y = Math.sin(k * Math.PI) * 0.5;
+        if (k > 0.5) crownDisc(disc);
       },
       () => {
-        d.rotation.y = 0;
-        crownDisc(d);
+        disc.rotation.y = 0;
+        crownDisc(disc);
         [660, 880, 1100].forEach((f, i) => setTimeout(() => sound(f, 0.16, 'triangle', f, 0.12), i * 70));
       },
     );
@@ -292,8 +304,8 @@ function commit(m) {
     nextTurn();
     if (!over()) {
       keep();
-      if (g.moves[0].caps.length && mine() && !g.told) {
-        g.told = true;
+      if (game.moves[0].caps.length && mine() && !game.told) {
+        game.told = true;
         herald(say('mustJump'), 1.8);
       }
     }
@@ -313,9 +325,9 @@ const standing = () =>
         say('stand', {
           who: SIDES[s > 0 ? 0 : 1],
           list: listed(
-            [...g.p.b.keys()]
-              .filter(i => g.p.b[i] * s > 0)
-              .map(i => (Math.abs(g.p.b[i]) === 2 ? say('withKing', { at: square(i) }) : square(i))),
+            [...game.p.b.keys()]
+              .filter(i => game.p.b[i] * s > 0)
+              .map(i => (Math.abs(game.p.b[i]) === 2 ? say('withKing', { at: square(i) }) : square(i))),
             LANG,
           ),
         }),
@@ -324,11 +336,11 @@ const standing = () =>
     LANG,
   );
 function readOut(idle) {
-  const froms = new Set(g.moves.map(m => m.from));
+  const froms = new Set(game.moves.map(m => m.from));
   const lands = new Set(sel === null ? [] : open().flatMap(m => [m.path[way.length], last(m.path)]));
   mirror(
     say('board'),
-    g.p.b.map((v, i) =>
+    game.p.b.map((v, i) =>
       listed(
         [
           square(i),
@@ -357,19 +369,19 @@ const resting = () => state === 'playing' && !moving;
 // After a game: the moves that cost most, one at a time, on the board as it stood.
 let look = null;
 function review() {
-  if (!g.list.length || waiting) return;
+  if (!game.list.length || waiting) return;
   const was = state;
-  const whole = g;
-  const who = g.two ? 0 : g.me;
+  const whole = game;
+  const who = game.two ? 0 : game.me;
   put_('over-best', say('reviewWait'));
-  ask({ review: g.list, who, lot: g.lot }, async list => {
-    if (g !== whole || state !== was) return;
+  ask({ review: game.list, who, lot: game.lot }, async list => {
+    if (game !== whole || state !== was) return;
     if (!list.length) {
       put_('over-best', say('reviewNone'));
       tell(say('reviewNone'));
       return;
     }
-    if (g.two) list = [...list];
+    if (game.two) list = [...list];
     put_('over-best', '');
     look = { list, k: 0, whole, was };
     show('playing');
@@ -380,7 +392,7 @@ function review() {
 function turnTo(k) {
   look.k = clamp(k, 0, look.list.length - 1);
   const { n, move, better, cost } = look.list[look.k];
-  g = replay(look.whole.list.slice(0, n), look.whole);
+  game = replay(look.whole.list.slice(0, n), look.whole);
   layout();
   nextTurn();
   hint = better;
@@ -406,7 +418,7 @@ function browse() {
     if (wasPressed('cancel') || look.k === look.list.length - 1) {
       const { whole, was } = look;
       look = null;
-      g = whole;
+      game = whole;
       layout();
       nextTurn();
       show(was);
@@ -420,7 +432,7 @@ addEventListener('keydown', e => {
 });
 
 // Choosing a move: a piece, then where it lands. Only a jump that forks needs each landing pointed out.
-const from = i => g.moves.filter(m => m.from === i);
+const from = i => game.moves.filter(m => m.from === i);
 const open = () => (sel === null ? [] : from(sel).filter(m => way.every((s, n) => m.path[n] === s)));
 function press(i) {
   if ((sel !== null && i !== sel) || way.length) {
@@ -443,30 +455,30 @@ function press(i) {
     sound(520, 0.05, 'triangle', 640, 0.1);
     return;
   }
-  const own = g.p.b[i] * sideOf(g.turn) > 0;
+  const own = game.p.b[i] * sideOf(game.turn) > 0;
   if (own)
-    (urge(say(g.moves[0]?.caps.length ? 'otherJumps' : 'blockedPiece')),
-      herald(say(g.moves[0]?.caps.length ? 'otherJumps' : 'blockedPiece')));
+    (urge(say(game.moves[0]?.caps.length ? 'otherJumps' : 'blockedPiece')),
+      herald(say(game.moves[0]?.caps.length ? 'otherJumps' : 'blockedPiece')));
   sel = null;
   way = [];
   sound(150, 0.09, 'triangle', 110, 0.12);
 }
 
 function undo() {
-  const n = undoTo(g);
+  const n = undoTo(game);
   if (n < 0) return void sound(150, 0.09, 'triangle', 110, 0.12);
   hush();
   scenes = [];
   flying = [];
-  g = replay(g.list.slice(0, n), { two: g.two, level: g.level, me: g.me, lot: g.lot, told: g.told });
+  game = replay(game.list.slice(0, n), { two: game.two, level: game.level, me: game.me, lot: game.lot, told: game.told });
   layout();
   nextTurn();
-  if (g.list.length) keep();
+  if (game.list.length) keep();
   else saved.remove_('state');
   sound(400, 0.1, 'triangle', 280, 0.12);
 }
 
-const think = (level, done, ms) => ask({ p: g.p, level, ms, seen: g.seen, seed: 1 + Math.floor(random() * 1e9) }, done);
+const think = (level, done, ms) => ask({ p: game.p, level, ms, seen: game.seen, seed: 1 + Math.floor(random() * 1e9) }, done);
 function askHint() {
   if (!mine() || scenes.length || waiting || answer) return;
   think(
@@ -494,7 +506,7 @@ function update(dt) {
   hear();
   if (scenes.length || state !== 'playing') return;
   if (!mine()) {
-    if (!waiting && !answer) think(g.level, r => commit(g.moves.find(m => sameMove(m, r.move)) ?? g.moves[0]));
+    if (!waiting && !answer) think(game.level, r => commit(game.moves.find(m => sameMove(m, r.move)) ?? game.moves[0]));
     return;
   }
   if (wasPressed('hint')) return askHint();
@@ -544,7 +556,7 @@ function draw(dt) {
   const idle = playing && mine() && !scenes.length && !look;
   const pulse = 0.5 + 0.5 * Math.sin(clock * 5);
   music(110, [0, 2, 3, 5, 7, 9, 10], false, playing || state === 'title');
-  const froms = idle && sel === null ? [...new Set(g.moves.map(m => m.from))] : sel !== null ? [sel] : [];
+  const froms = idle && sel === null ? [...new Set(game.moves.map(m => m.from))] : sel !== null ? [sel] : [];
   rings.forEach((m, n) => {
     m.visible = n < froms.length;
     if (m.visible) {
@@ -562,7 +574,7 @@ function draw(dt) {
       m.scale.setScalar(hint && last(hint.path) === spots[n] ? 1.5 + 0.5 * pulse : 1);
     }
   });
-  const m = look ? look.list[look.k].move : last(g.list);
+  const m = look ? look.list[look.k].move : last(game.list);
   lastMarks.forEach((k, n) => {
     k.visible = !!m;
     if (m) {
@@ -577,28 +589,28 @@ function draw(dt) {
   if (!scenes.length) for (const [i, v] of views) if (i !== sel) v.position.y = damp(v.position.y, 0, 18, dt);
   document.body.classList.toggle('playing', playing);
   if (heraldTimer > 0 && (heraldTimer -= dt) <= 0) $('herald').classList.remove('show');
-  const name = SIDES[g.turn];
-  const text = look ? say('reviewing') : say(g.two ? 'turnOf' : mine() ? 'yourTurn' : 'thinks', { who: name });
+  const name = SIDES[game.turn];
+  const text = look ? say('reviewing') : say(game.two ? 'turnOf' : mine() ? 'yourTurn' : 'thinks', { who: name });
   put_('turn', text);
   if (!playing) heard = '';
   else if (heard !== text) {
     heard = text;
     tell(text);
   }
-  $('turn').dataset.side = g.turn;
-  put_('count', say('left', { a: SIDES[0], x: 12 - g.out[0], b: SIDES[1], y: 12 - g.out[1] }));
-  put_('foe', g.two ? say('twoPlayers') : LEVEL_NAMES[g.level]);
+  $('turn').dataset.side = game.turn;
+  put_('count', say('left', { a: SIDES[0], x: 12 - game.out[0], b: SIDES[1], y: 12 - game.out[1] }));
+  put_('foe', game.two ? say('twoPlayers') : LEVEL_NAMES[game.level]);
   put_(
     'tip',
     look
       ? `${look.text} · ← → X`
       : !idle
         ? ''
-        : say(way.length || sel !== null ? 'tipLand' : g.moves[0]?.caps.length ? 'tipJump' : 'tipPiece'),
+        : say(way.length || sel !== null ? 'tipLand' : game.moves[0]?.caps.length ? 'tipJump' : 'tipPiece'),
   );
   $('hint').disabled = $('undo').disabled = !!look;
-  $('review').hidden = !g.list.length;
-  const now = [g.list.length, sel, way.length, at.r, at.c, idle].join();
+  $('review').hidden = !game.list.length;
+  const now = [game.list.length, sel, way.length, at.r, at.c, idle].join();
   if (now !== told) {
     told = now;
     readOut(idle);

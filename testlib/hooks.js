@@ -3,7 +3,7 @@ window.T = {
     for (let i = 0; i < n && state === 'playing'; i++) update(1 / 120);
   },
   get g() {
-    return g;
+    return game;
   },
   get state() {
     return state;
@@ -21,7 +21,7 @@ window.T = {
   opt,
   at: () => at,
   set: s => {
-    g = s;
+    game = s;
     layout();
   },
   replay,

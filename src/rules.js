@@ -19,11 +19,11 @@ export function checkersCore(now = Date.now) {
     { depth: 5, ms: 700, noise: 8 },
     { depth: 40, ms: 1600, noise: 1 },
   ];
-  const on = (r, c) => r >= 0 && c >= 0 && r < 8 && c < 8;
+  const onBoard = (r, c) => r >= 0 && c >= 0 && r < 8 && c < 8;
   const isKing = piece => Math.abs(piece) === 2;
   const farRow = side => (side === 1 ? 0 : 7);
   const ways = piece => (isKing(piece) ? ALL : piece === 1 ? UP : DOWN);
-  const key = p => p.b.join('') + p.side;
+  const key = position => position.b.join('') + position.side;
 
   function start() {
     const b = Array(64).fill(0);
@@ -42,7 +42,7 @@ export function checkersCore(now = Date.now) {
         const c = (at & 7) + dc + dc;
         const over = at + dr * 8 + dc;
         const to = r * 8 + c;
-        if (!on(r, c) || Math.sign(b[over]) !== -side || caps.includes(over) || (b[to] && to !== i)) continue;
+        if (!onBoard(r, c) || Math.sign(b[over]) !== -side || caps.includes(over) || (b[to] && to !== i)) continue;
         more = true;
         hop(to, [...path, to], [...caps, over]);
       }
@@ -54,23 +54,23 @@ export function checkersCore(now = Date.now) {
   function stepsFrom({ b }, i) {
     return ways(b[i])
       .map(([dr, dc]) => [(i >> 3) + dr, (i & 7) + dc])
-      .filter(([r, c]) => on(r, c) && !b[r * 8 + c])
+      .filter(([r, c]) => onBoard(r, c) && !b[r * 8 + c])
       .map(([r, c]) => ({ from: i, path: [r * 8 + c], caps: [] }));
   }
   // Every legal move. If anything can jump, something must.
-  function moves(p) {
-    const mine = [...p.b.keys()].filter(i => Math.sign(p.b[i]) === p.side);
-    const jumps = mine.flatMap(i => jumpsFrom(p, i));
-    return jumps.length ? jumps : mine.flatMap(i => stepsFrom(p, i));
+  function moves(position) {
+    const mine = [...position.b.keys()].filter(i => Math.sign(position.b[i]) === position.side);
+    const jumps = mine.flatMap(i => jumpsFrom(position, i));
+    return jumps.length ? jumps : mine.flatMap(i => stepsFrom(position, i));
   }
   function play({ b, side }, m) {
-    const n = b.slice();
+    const next = b.slice();
     const to = m.path.at(-1);
-    const piece = n[m.from];
-    n[m.from] = 0;
-    for (const c of m.caps) n[c] = 0;
-    n[to] = to >> 3 === farRow(side) ? side + side : piece;
-    return { b: n, side: -side };
+    const piece = next[m.from];
+    next[m.from] = 0;
+    for (const c of m.caps) next[c] = 0;
+    next[to] = to >> 3 === farRow(side) ? side + side : piece;
+    return { b: next, side: -side };
   }
 
   // How good a position is for the side to move, in hundredths of a man.
@@ -103,61 +103,61 @@ export function checkersCore(now = Date.now) {
     const known = new Map();
     const liked = Array(4096).fill(0);
     const code = m => (m.from << 6) | m.path.at(-1);
-    return function search(p, d, a, z, ply) {
+    return function search(position, ahead, alpha, beta, ply) {
       if (late?.()) return 0;
-      const list = moves(p);
+      const list = moves(position);
       if (!list.length) return ply - 10000;
-      if (d <= 0 && !list[0].caps.length) return worth(p);
-      const id = key(p);
+      if (ahead <= 0 && !list[0].caps.length) return worth(position);
+      const id = key(position);
       const was = known.get(id);
       const v = was && fromHere(was.v, -ply);
-      if (was?.d >= d && [v <= a, true, v >= z][was.kind + 1]) return v;
+      if (was?.d >= ahead && [v <= alpha, true, v >= beta][was.kind + 1]) return v;
       const rank = m => (code(m) === was?.best ? Infinity : m.caps.length * 1e9 + liked[code(m)]);
       list.sort((x, y) => rank(y) - rank(x));
       let top = -Infinity;
       let best;
       for (const m of list) {
-        const v = -search(play(p, m), d - 1, -z, -Math.max(a, top), ply + 1);
+        const v = -search(play(position, m), ahead - 1, -beta, -Math.max(alpha, top), ply + 1);
         if (v > top) {
           top = v;
           best = code(m);
         }
-        if (top >= z) {
-          liked[best] += d * d;
+        if (top >= beta) {
+          liked[best] += ahead * ahead;
           break;
         }
       }
-      known.set(id, { d, v: fromHere(top, ply), kind: top >= z ? 1 : top <= a ? -1 : 0, best });
+      known.set(id, { d: ahead, v: fromHere(top, ply), kind: top >= beta ? 1 : top <= alpha ? -1 : 0, best });
       return top;
     };
   }
 
-  const look = (p, depth) => searcher()(p, depth, -Infinity, Infinity, 0);
+  const look = (position, depth) => searcher()(position, depth, -Infinity, Infinity, 0);
 
   // The computer's move. It looks one move deeper at a time until its depth or its time runs out.
   // seen: keys of positions already played, which it avoids repeating. seed: makes its slips repeatable.
-  function think(p, level, seen, seed) {
+  function think(position, level, seen, seed) {
     const { depth, ms, noise } = LEVELS[level];
     const end = now() + ms;
-    let s = seed;
+    let dice = seed;
     let count = 0;
     let late = false;
     const random = () => {
-      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-      return s / 4294967296;
+      dice = (Math.imul(dice, 1664525) + 1013904223) >>> 0;
+      return dice / 4294967296;
     };
     const search = searcher(() => {
       if (++count % 256 === 0 && now() > end) late = true;
       return late;
     });
-    let root = moves(p).map(m => ({ m, v: 0, bias: (random() - 0.5) * 2 * noise }));
+    let root = moves(position).map(m => ({ m, v: 0, bias: (random() - 0.5) * 2 * noise }));
     let reached = 0;
     if (root.length < 2) return { move: root[0]?.m ?? null, depth: 0, score: 0, count };
     for (let d = 1; d <= depth; d++) {
       let a = -Infinity;
       const next = [];
       for (const { m, bias } of root) {
-        const n = play(p, m);
+        const n = play(position, m);
         const again = seen.includes(key(n));
         const v = (again ? -search(n, d - 1, -Infinity, Infinity, 1) * 0.2 : -search(n, d - 1, -Infinity, 2 * noise - a, 1)) + bias;
         next.push({ m, bias, v });
@@ -175,14 +175,14 @@ export function checkersCore(now = Date.now) {
   function lots(pick) {
     for (;;) {
       const list = [];
-      let p = start();
+      let position = start();
       for (let k = 0; k < 3; k++) {
-        const all = moves(p);
+        const all = moves(position);
         const m = all[pick(all.length)];
         list.push(m);
-        p = play(p, m);
+        position = play(position, m);
       }
-      if (Math.abs(look(p, 6)) <= 20) return list;
+      if (Math.abs(look(position, 6)) <= 20) return list;
     }
   }
 
@@ -214,16 +214,16 @@ export function checkersGame(core) {
   const sameMove = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   function replay(list, meta) {
     const p = core.start();
-    const n = { ...meta, list: [], p, seen: [core.key(p)], quiet: 0, turn: 0 };
-    for (const m of list) advance(n, m);
-    return n;
+    const game = { ...meta, list: [], p, seen: [core.key(p)], quiet: 0, turn: 0 };
+    for (const m of list) advance(game, m);
+    return game;
   }
-  function advance(n, m) {
-    n.quiet = m.caps.length || Math.abs(n.p.b[m.from]) === 1 ? 0 : n.quiet + 1;
-    n.p = core.play(n.p, m);
-    n.seen.push(core.key(n.p));
-    n.list.push(m);
-    n.turn = 1 - n.turn;
+  function advance(game, m) {
+    game.quiet = m.caps.length || Math.abs(game.p.b[m.from]) === 1 ? 0 : game.quiet + 1;
+    game.p = core.play(game.p, m);
+    game.seen.push(core.key(game.p));
+    game.list.push(m);
+    game.turn = 1 - game.turn;
   }
   // lot: how many of the first moves were drawn by lot, and so can't be taken back.
   const meta = ({ two, level, me, lot }) => ({
@@ -235,24 +235,25 @@ export function checkersGame(core) {
   // A saved game, checked move by move, or null if it isn't one worth going back to.
   function restore(saved) {
     if (!Array.isArray(saved?.list) || !saved.list.length) return null;
-    const n = replay([], meta(saved));
+    const game = replay([], meta(saved));
     for (const m of saved.list) {
-      if (!core.moves(n.p).some(k => sameMove(k, m))) return null;
-      advance(n, m);
+      if (!core.moves(game.p).some(k => sameMove(k, m))) return null;
+      advance(game, m);
     }
-    return n;
+    return game;
   }
   // How the game has ended: { winner: 0, 1 or null for a draw, why }, or null while it goes on.
-  function verdict(n) {
-    if (!core.moves(n.p).length) return { winner: 1 - n.turn, why: n.p.b.some(v => Math.sign(v) === n.p.side) ? 'blocked' : 'gone' };
-    if (n.seen.filter(k => k === n.seen.at(-1)).length > 2) return { winner: null, why: 'repeated' };
-    return n.quiet > 79 ? { winner: null, why: 'quiet' } : null;
+  function verdict(game) {
+    if (!core.moves(game.p).length)
+      return { winner: 1 - game.turn, why: game.p.b.some(v => Math.sign(v) === game.p.side) ? 'blocked' : 'gone' };
+    if (game.seen.filter(k => k === game.seen.at(-1)).length > 2) return { winner: null, why: 'repeated' };
+    return game.quiet > 79 ? { winner: null, why: 'quiet' } : null;
   }
   // How many moves are left after taking one back: against the computer, back to the player's own turn. -1 if there is nothing to take back.
-  function undoTo(n) {
-    const last = n.list.length - 1;
-    const to = n.two || last % 2 === n.me ? last : last - 1;
-    return to < n.lot ? -1 : to;
+  function undoTo(game) {
+    const last = game.list.length - 1;
+    const to = game.two || last % 2 === game.me ? last : last - 1;
+    return to < game.lot ? -1 : to;
   }
   return { replay, advance, restore, verdict, undoTo, sameMove };
 }
