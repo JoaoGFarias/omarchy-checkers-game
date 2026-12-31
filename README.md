@@ -12,6 +12,8 @@ Classic checkers for [Omarchy](https://omarchy.org) Game Vibes, against the comp
 - Red's pieces have a ring set into them, so the sides can be told apart in themes where the two colours are close.
 - A draw is called when a position comes up three times, or after forty moves each with no jump and no man moved.
 
+The [story](docs/STORY.md) and the [walkthrough](docs/WALKTHROUGH.md) give everything away. [TECHNICAL.md](docs/TECHNICAL.md) says how it is built.
+
 ## Install
 
 ```bash
