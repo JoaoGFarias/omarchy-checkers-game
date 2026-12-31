@@ -3919,11 +3919,8 @@ function update(dt) {
   }
 }
 
-let heard = ''; // whose turn was last read out
-function draw(dt) {
-  if (state !== 'playing' && !scenes.length) hear();
-  drawTable(dt);
-  moving = scenes.length > 0 || flying.length > 0 || moving === 1;
+let heard = ''; // Pieces that were taken fly to the tray.
+function flyTaken(dt) {
   if (state !== 'paused')
     for (const f of flying) {
       f.t += dt * 2.2;
@@ -3934,11 +3931,10 @@ function draw(dt) {
       f.v.rotation.x = (1 - k) * k * 9;
     }
   flying = flying.filter(f => f.t < 1 || ((f.v.rotation.x = 0), f.v.position.copy(f.to), false));
-  shadows(moving || state !== 'playing' || sel !== null || look !== null || told === '');
-  const playing = state === 'playing';
-  const idle = playing && mine() && !scenes.length && !look;
-  const pulse = 0.5 + 0.5 * Math.sin(clock * 5);
-  music(110, [0, 2, 3, 5, 7, 9, 10], false, playing || state === 'title');
+}
+
+// Rings under the pieces that may move, or under the chosen one.
+function markMoves(idle, pulse) {
   const froms = idle && sel === null ? [...new Set(game.moves.map(m => m.from))] : sel !== null ? [sel] : [];
   rings.forEach((m, n) => {
     m.visible = n < froms.length;
@@ -3947,16 +3943,10 @@ function draw(dt) {
       m.scale.setScalar(sel === null ? 1 : 1.03 + 0.05 * pulse);
     }
   });
-  const spots = idle
-    ? [...new Set(open().flatMap(m => [m.path[way.length], last(m.path)]))].filter(s => s !== undefined && !way.includes(s))
-    : [];
-  dots.forEach((m, n) => {
-    m.visible = n < spots.length;
-    if (m.visible) {
-      m.position.set(X(spots[n] & 7), 0.01, Z(spots[n] >> 3));
-      m.scale.setScalar(hint && last(hint.path) === spots[n] ? 1.5 + 0.5 * pulse : 1);
-    }
-  });
+}
+
+// Where the last move went from and to.
+function markLast() {
   const m = look ? look.list[look.k].move : last(game.list);
   lastMarks.forEach((k, n) => {
     k.visible = !!m;
@@ -3965,13 +3955,9 @@ function draw(dt) {
       k.position.set(X(i & 7), -0.025, Z(i >> 3));
     }
   });
-  squareMark.visible = idle;
-  squareMark.position.x = damp(squareMark.position.x, X(at.c), 30, dt);
-  squareMark.position.z = damp(squareMark.position.z, Z(at.r), 30, dt);
-  if (sel !== null && views.get(sel) && !scenes.length) views.get(sel).position.y = damp(views.get(sel).position.y, 0.18, 18, dt);
-  if (!scenes.length) for (const [i, v] of views) if (i !== sel) v.position.y = damp(v.position.y, 0, 18, dt);
-  document.body.classList.toggle('playing', playing);
-  if (heraldTimer > 0 && (heraldTimer -= dt) <= 0) $('herald').classList.remove('show');
+}
+
+function showStatus(playing, idle) {
   const name = SIDES[game.turn];
   const text = look ? say('reviewing') : say(game.two ? 'turnOf' : mine() ? 'yourTurn' : 'thinks', { who: name });
   put_('turn', text);
@@ -3993,6 +3979,44 @@ function draw(dt) {
   );
   $('hint').disabled = $('undo').disabled = !!look;
   $('review').hidden = !game.list.length;
+}
+
+// Dots where the chosen piece may go. The hint's is larger.
+function markLandings(idle, pulse) {
+  const spots = idle
+    ? [...new Set(open().flatMap(m => [m.path[way.length], last(m.path)]))].filter(s => s !== undefined && !way.includes(s))
+    : [];
+  dots.forEach((m, n) => {
+    m.visible = n < spots.length;
+    if (m.visible) {
+      m.position.set(X(spots[n] & 7), 0.01, Z(spots[n] >> 3));
+      m.scale.setScalar(hint && last(hint.path) === spots[n] ? 1.5 + 0.5 * pulse : 1);
+    }
+  });
+}
+
+// whose turn was last read out
+function draw(dt) {
+  if (state !== 'playing' && !scenes.length) hear();
+  drawTable(dt);
+  moving = scenes.length > 0 || flying.length > 0 || moving === 1;
+  flyTaken(dt);
+  shadows(moving || state !== 'playing' || sel !== null || look !== null || told === '');
+  const playing = state === 'playing';
+  const idle = playing && mine() && !scenes.length && !look;
+  const pulse = 0.5 + 0.5 * Math.sin(clock * 5);
+  music(110, [0, 2, 3, 5, 7, 9, 10], false, playing || state === 'title');
+  markMoves(idle, pulse);
+  markLandings(idle, pulse);
+  markLast();
+  squareMark.visible = idle;
+  squareMark.position.x = damp(squareMark.position.x, X(at.c), 30, dt);
+  squareMark.position.z = damp(squareMark.position.z, Z(at.r), 30, dt);
+  if (sel !== null && views.get(sel) && !scenes.length) views.get(sel).position.y = damp(views.get(sel).position.y, 0.18, 18, dt);
+  if (!scenes.length) for (const [i, v] of views) if (i !== sel) v.position.y = damp(v.position.y, 0, 18, dt);
+  document.body.classList.toggle('playing', playing);
+  if (heraldTimer > 0 && (heraldTimer -= dt) <= 0) $('herald').classList.remove('show');
+  showStatus(playing, idle);
   const now = [game.list.length, sel, way.length, at.r, at.c, idle].join();
   if (now !== told) {
     told = now;
