@@ -30,7 +30,7 @@ It then appears in Game Vibes as **Checkers**. To remove it: `omarchy games vibe
 | U | Take back your last move |
 | B | The usual start, or an opening drawn by lot, on the title |
 | E | Review the game, once it is over; then ← → to look through it, X to leave |
-| G | Give up, when paused |
+| G | Give up, when paused (press twice) |
 | I | Read out where things stand |
 | O | Options, when paused or on the title |
 | Esc or P | Pause, resume, or go back to the list |
