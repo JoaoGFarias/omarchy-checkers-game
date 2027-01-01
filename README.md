@@ -19,7 +19,7 @@ The [story](docs/STORY.md) and the [walkthrough](docs/WALKTHROUGH.md) give every
 ## Install
 
 ```bash
-omarchy games vibes install https://github.com/JoaoGFarias/omarchy-checkers-game.git
+omarchy games vibes install https://github.com/lantern-row-games/omarchy-checkers-game.git
 ```
 
 It then appears in Game Vibes as **Checkers**. To remove it: `omarchy games vibes remove checkers`.
