@@ -1,5 +1,4 @@
-import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import { test, assert } from '../testlib/soft.js';
 import fs from 'node:fs';
 import { checkersCore } from '../src/rules.js';
 import { position, ticking } from '../testlib/helpers.js';

@@ -1,6 +1,5 @@
 // The Master player: its fast board must agree with the plain rules, and its search with a plain search.
-import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import { test, assert } from '../testlib/soft.js';
 import { checkersCore } from '../src/rules.js';
 import fs from 'node:fs';
 import { checkersMind, mindNumbers } from '../src/mind.js';
