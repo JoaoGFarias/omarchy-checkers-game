@@ -67,5 +67,14 @@ const SOUND_LIST = [
     says: 'Version 1.1.0, one tone for all three',
     play: before([], [[330, 0.5, 'triangle', 220, 0.14]]),
   },
+  { name: 'Room with a stove', says: 'Surroundings, all the time', each: () => ambience('stove', STOVE, 1), seconds: 12 },
   { name: 'Music', each: () => music(110, [0, 2, 3, 5, 7, 9, 10], false, true), seconds: 14 },
+  {
+    name: 'Music and room together',
+    each: () => {
+      ambience('stove', STOVE, 1);
+      music(110, [0, 2, 3, 5, 7, 9, 10], false, true);
+    },
+    seconds: 14,
+  },
 ];

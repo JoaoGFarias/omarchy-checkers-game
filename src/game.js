@@ -320,8 +320,13 @@ function commit(move) {
 }
 
 // ---- Sound: wood on wood ----------------------------------------------------------------------
-const SOUND_KINDS = { effects: 5, music: 5 };
+const SOUND_KINDS = { effects: 5, surroundings: 5, music: 5 };
 const SOUND_SAMPLES = { effects: () => clop(0, false) };
+const STOVE = [
+  { kind: 'hiss', low: 230, high: 45, volume: 0.0045, sway: [2, 0.4] }, // the room
+  { kind: 'hiss', low: 700, high: 150, volume: 0.0016, sway: [21, 0.6] }, // the fire drawing
+  { kind: 'drops', times: 44, tone: [500, 2400], decay: 340, volume: 0.015 }, // the wood cracking
+];
 // From which side a place on the board, or a tray, is heard. The board is turned for whoever plays White.
 const across = x => (flipped() ? -x : x) / 8;
 
@@ -712,6 +717,7 @@ function draw(dt) {
   const idle = playing && mine() && !scenes.length && !look;
   const pulse = 0.5 + 0.5 * Math.sin(clock * 5);
   music(110, [0, 2, 3, 5, 7, 9, 10], false, playing || state === 'title');
+  ambience('stove', STOVE, playing || state === 'title'); // first heard, and made, on the title
   markMoves(idle, pulse);
   markLandings(idle, pulse);
   markLast();
