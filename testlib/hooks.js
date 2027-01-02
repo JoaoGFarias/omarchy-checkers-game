@@ -31,6 +31,22 @@ window.T = {
   get look() {
     return look;
   },
+  get sinceEnd() {
+    return sinceEnd();
+  },
+  // A board of our own, Red to move: { square: piece }.
+  put(men) {
+    game.p = { side: 1, b: Array.from({ length: 64 }, (_, i) => men[i] ?? 0) };
+    layout();
+    nextTurn();
+  },
+  ends: move => !core.moves(core.play(game.p, move)).length,
+  get closing() {
+    return state === 'ending' ? closing?.why : null;
+  },
+  get near() {
+    return near;
+  },
   name: NAME,
   words: WORDS[LANG],
   end: resign,

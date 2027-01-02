@@ -16,6 +16,7 @@ async () => {
   const settle = () => {
     for (let i = 0; i < 60 && T.state === 'playing' && T.g; i++) T.tick(10);
   };
+  const ended = () => until(() => ['over', 'won'].includes(T.state)); // the last moment is over, the page is there
   const out = {};
   out.offered = !document.getElementById('resume').hidden;
   key(' ', 'Space');
@@ -30,7 +31,7 @@ async () => {
   await wait(450);
   out.asks = T.state === 'paused' && txt('yield') !== before;
   key('g', 'KeyG');
-  await wait(200);
+  await ended();
   out.resign = [T.state, txt('over-title'), txt('over-detail')];
   key('n', 'KeyN');
   await wait(300);
@@ -39,7 +40,7 @@ async () => {
   document.getElementById('yield').click();
   await wait(450);
   document.getElementById('yield').click();
-  await wait(200);
+  await ended();
   out.ends = {};
   const t0 = Date.now();
   T.opt.two = 1;
@@ -63,6 +64,7 @@ async () => {
       T.tick(300);
       if (n % 20 === 0) await wait(0);
     }
+    await ended();
     const k = txt('over-title') + ': ' + txt('over-detail');
     out.ends[k] = (out.ends[k] ?? 0) + 1;
   }

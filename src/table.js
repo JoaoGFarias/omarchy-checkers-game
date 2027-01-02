@@ -343,5 +343,6 @@ function resign() {
   layout();
   const loser = game.two ? game.turn : game.me;
   const name = SIDES[loser];
+  closing = { why: 'resigned', winner: 1 - loser };
   finish(game.two ? 1 : -1, game.two ? winsTitle(1 - loser) : say('resigned'), say('gaveUp', { who: name }));
 }

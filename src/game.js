@@ -41,6 +41,7 @@ let dots = [];
 let lastMarks = [];
 let matrix;
 let moving = true;
+let closing = null; // how the game ended: { why, winner, place: the square it ended on }
 let told = '';
 const X = c => c - 3.5;
 const Z = r => r - 3.5;
@@ -135,8 +136,12 @@ function build() {
   squareMark = flat(box, mix(PALETTE.accent, '#ffffff', DARK ? 0.35 : 0), 0.012);
 }
 
+const home = new THREE.Vector3();
+let near = 0; // 0: the camera is where it always is, 1: close to where the game ended
 function resized() {
   fitCamera(11.6, 9.6, { tilt: 1.02, target: [0, 0, 0.15], margin: 0.87 });
+  home.copy(camera.position);
+  near = 0;
   fitPixels();
   shadows(true);
 }
@@ -206,7 +211,7 @@ function reset() {
   game =
     (!fresh && old) ||
     replay(opt.lot ? core.lots(n => Math.floor(random() * n)) : [], { two: opt.two, level: opt.level, me: opt.side, lot: opt.lot ? 3 : 0 });
-  look = null;
+  look = closing = null;
   fresh = false;
   score = 0;
   sel = hint = null;
@@ -231,6 +236,8 @@ function over() {
   const end = verdict(game);
   if (!end) return false;
   const { winner } = end;
+  const ended = last(game.list);
+  closing = { ...end, place: ended && (last(ended.caps) ?? last(ended.path)) };
   const why = say(end.why, { who: SIDES[game.turn] });
   if (winner === null) finish(0, say('drawn'), why);
   else
@@ -540,7 +547,7 @@ let heard = ''; // Pieces that were taken fly to the tray.
 function flyTaken(dt) {
   if (state !== 'paused')
     for (const f of flying) {
-      f.t += dt * 2.2;
+      f.t = state === 'ending' && calm() ? 1 : f.t + dt * (state === 'ending' ? 1.1 : 2.2);
       const k = clamp(f.t, 0, 1);
       const e = 1 - (1 - k) ** 2;
       f.v.position.lerpVectors(f.from, f.to, e);
@@ -550,9 +557,37 @@ function flyTaken(dt) {
   flying = flying.filter(f => f.t < 1 || ((f.v.rotation.x = 0), f.v.position.copy(f.to), false));
 }
 
+// How a game ended is seen before the words cover it: the last piece falls and the camera goes near, or those who can't
+// move are ringed and stir in vain. Then the winner's pieces hop, one after the other. After a draw the board just stands.
+const lastMoment = () => (!closing ? 0 : closing.why === 'gone' || closing.why === 'blocked' ? 3 : 2.2);
+const stuck = () =>
+  state === 'ending' && closing?.why === 'blocked' ? [...views.keys()].filter(i => game.p.b[i] * sideOf(closing.winner) < 0) : [];
+function playEnd(dt) {
+  const goal = state === 'ending' && closing?.why === 'gone' && !calm() ? 1 : 0;
+  if (goal || near) {
+    near = damp(near, goal, 3, dt);
+    if (!goal && near < 0.001) near = 0;
+    const turn = flipped() ? -1 : 1;
+    const x = X(closing ? closing.place & 7 : 3.5) * turn;
+    const z = Z(closing ? closing.place >> 3 : 3.5) * turn;
+    camera.position.set(home.x + near * 0.45 * x, home.y * (1 - 0.3 * near), home.z * (1 - 0.3 * near) + near * 0.45 * z);
+  }
+  if (state !== 'ending' || !closing || calm()) return;
+  const t = sinceEnd();
+  for (const i of stuck()) views.get(i).rotation.y = t > 0.3 && t < 1 ? Math.sin(t * 38) * 0.07 : 0;
+  if (closing.winner === null) return;
+  const start = closing.why === 'resigned' ? 0.4 : 1.1;
+  const own = [...views.keys()].filter(i => game.p.b[i] * sideOf(closing.winner) > 0);
+  own.forEach((i, n) => {
+    const k = (t - start - n * 0.07) / 0.4;
+    if (k > 0 && k < 1) views.get(i).position.y = Math.sin(k * Math.PI) * 0.45;
+  });
+}
+
 // Rings under the pieces that may move, or under the chosen one.
 function markMoves(idle, pulse) {
-  const froms = idle && sel === null ? [...new Set(game.moves.map(m => m.from))] : sel !== null ? [sel] : [];
+  const held = stuck();
+  const froms = held.length ? held : idle && sel === null ? [...new Set(game.moves.map(m => m.from))] : sel !== null ? [sel] : [];
   rings.forEach((m, n) => {
     m.visible = n < froms.length;
     if (m.visible) {
@@ -578,6 +613,7 @@ function showStatus(playing, idle) {
   const name = SIDES[game.turn];
   const text = look ? say('reviewing') : say(game.two ? 'turnOf' : mine() ? 'yourTurn' : 'thinks', { who: name });
   put_('turn', text);
+  $('turn').hidden = state === 'ending';
   if (!playing) heard = '';
   else if (heard !== text) {
     heard = text;
@@ -594,7 +630,7 @@ function showStatus(playing, idle) {
         ? ''
         : say(way.length || sel !== null ? 'tipLand' : game.moves[0]?.caps.length ? 'tipJump' : 'tipPiece'),
   );
-  $('hint').disabled = $('undo').disabled = !!look;
+  $('hint').disabled = $('undo').disabled = !!look || state === 'ending';
   $('review').hidden = !game.list.length;
 }
 
@@ -631,7 +667,8 @@ function draw(dt) {
   squareMark.position.z = damp(squareMark.position.z, Z(at.r), 30, dt);
   if (sel !== null && views.get(sel) && !scenes.length) views.get(sel).position.y = damp(views.get(sel).position.y, 0.18, 18, dt);
   if (!scenes.length) for (const [i, v] of views) if (i !== sel) v.position.y = damp(v.position.y, 0, 18, dt);
-  document.body.classList.toggle('playing', playing);
+  playEnd(dt);
+  document.body.classList.toggle('playing', playing || state === 'ending');
   if (heraldTimer > 0 && (heraldTimer -= dt) <= 0) $('herald').classList.remove('show');
   showStatus(playing, idle);
   const now = [game.list.length, sel, way.length, at.r, at.c, idle].join();
