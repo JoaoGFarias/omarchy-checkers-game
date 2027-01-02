@@ -3970,7 +3970,7 @@ function playEnd(dt) {
   const own = [...views.keys()].filter(i => game.p.b[i] * sideOf(closing.winner) > 0);
   own.forEach((i, n) => {
     const k = (t - start - n * 0.07) / 0.4;
-    if (k > 0 && k < 1) views.get(i).position.y = Math.sin(k * Math.PI) * 0.45;
+    if (k > 0 && k < 1) views.get(i).position.y = Math.sin(k * Math.PI) * 0.7;
   });
 }
 

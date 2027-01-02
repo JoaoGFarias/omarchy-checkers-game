@@ -40,6 +40,13 @@ async () => {
       out[`${name}: time`] = skips ? T.sinceEnd < 2.5 : T.sinceEnd >= 2.9;
     }
   }
+  key('n', 'KeyN'); // nobody has taken anything or moved a man for too long: a draw
+  await until(() => T.state === 'playing');
+  T.put({ 1: -2, 62: 2 });
+  T.g.quiet = 79;
+  T.commit(T.g.moves[0]);
+  out.drawn = (await until(() => T.state === 'ending')) && shut() && T.closing === 'quiet';
+  out.drawnPage = (await until(page)) && T.sinceEnd >= 2.1;
   key('n', 'KeyN');
   await until(() => T.state === 'playing');
   out.cameraBack = await until(() => T.near === 0);
