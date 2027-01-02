@@ -3693,8 +3693,7 @@ function finish(result, title, detail) {
     if (!FIXED_SEED) saved.set('tally', tally);
   }
   endRound(result >= 0, { title, detail });
-  if (result > 0) [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => sound(f, 0.3, 'triangle', f, 0.13), i * 110));
-  else sound(330, 0.5, 'triangle', 220, 0.14);
+  endSound(result);
 }
 
 let heraldTimer = 0;
@@ -4032,8 +4031,7 @@ function commit(move) {
         disc.position.set(a[0] + (b[0] - a[0]) * e, Math.sin(k * Math.PI) * (cap === undefined ? 0.18 : 0.95), a[1] + (b[1] - a[1]) * e);
       },
       () => {
-        noise(0.05, 0.3, 1500 + leg * 300);
-        sound(170 + leg * 40, 0.07, 'triangle', 110, 0.2);
+        clop(to, Math.abs(before) === 2, leg);
         if (cap === undefined) return;
         const v = views.get(cap);
         views.delete(cap);
@@ -4067,7 +4065,8 @@ function commit(move) {
       () => {
         disc.rotation.y = 0;
         crownDisc(disc);
-        [660, 880, 1100].forEach((f, i) => setTimeout(() => sound(f, 0.16, 'triangle', f, 0.12), i * 70));
+        stack(last(move.path));
+        [660, 880, 1100].forEach((f, i) => setTimeout(() => sound(f, 0.16, 'triangle', f, 0.12), 110 + i * 70));
       },
     );
   step(0, null, () => {
@@ -4080,6 +4079,59 @@ function commit(move) {
       }
     }
   });
+}
+
+// ---- Sound: wood on wood ----------------------------------------------------------------------
+const SOUND_KINDS = { effects: 5, music: 5 };
+const SOUND_SAMPLES = { effects: () => clop(0, false) };
+// From which side a place on the board, or a tray, is heard. The board is turned for whoever plays White.
+const across = x => (flipped() ? -x : x) / 8;
+
+// A piece is set down on a square. A king is two discs: lower, and with a second click. Each jump of a run is a little higher.
+function clop(to, king, leg = 0) {
+  const pan = across(X(to & 7));
+  const pitch = (1 + leg * 0.07) * (king ? 0.8 : 1);
+  knockOn('wood', { volume: 0.26, pitch, pan });
+  if (king) knockOn('wood', { volume: 0.12, pitch: pitch * 1.3, pan, wait: 0.055 });
+}
+
+// A captured piece comes to rest in the tray.
+const land = v => knockOn('wood', { volume: 0.13, pitch: 1.35, pan: across(v.position.x) });
+// Crowning: a disc is set on a disc.
+const stack = square_ =>
+  [0, 0.035].forEach(wait => knockOn('wood', { volume: 0.2, pitch: wait ? 1.2 : 0.9, pan: across(X(square_ & 7)), wait }));
+
+// Somebody gives up: a hand sweeps the board.
+function sweep() {
+  noise(0.5, 0.11, 1100);
+  for (let i = 0; i < 9; i++)
+    knockOn('wood', {
+      volume: 0.07 + Math.random() * 0.08,
+      pitch: 0.95 + Math.random() * 0.4,
+      pan: i / 8 - 0.5,
+      wait: 0.04 + (i + Math.random()) * 0.045,
+    });
+}
+
+// A move in the look back is a soft slide, lower the more it cost.
+function slide(cost) {
+  const much = clamp((cost - 0.07) / 0.43, 0, 1);
+  noise(0.22, 0.09, 2400 - 1700 * much);
+  sound(340 - 170 * much, 0.2, 'triangle', 300 - 170 * much, 0.07);
+}
+
+// A win has its four notes on wood, a loss its falling tone, a draw two equal knocks.
+function endSound(result) {
+  const gaveUp = closing?.why === 'resigned';
+  if (gaveUp) sweep();
+  if (result === 0) [0, 0.24].forEach(wait => knockOn('wood', { volume: 0.3, wait }));
+  else if (result > 0) {
+    knockOn('wood', { volume: 0.14, pitch: 0.75 });
+    [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => sound(f, 0.3, 'triangle', f, 0.13), i * 110));
+  } else if (!gaveUp) {
+    knockOn('wood', { volume: 0.14, pitch: 0.55 });
+    sound(330, 0.5, 'triangle', 220, 0.14);
+  }
 }
 
 let flying = [];
@@ -4178,7 +4230,7 @@ function turnTo(k) {
     cost: Math.round(cost * 100),
   });
   tell(look.text);
-  sound(420, 0.07, 'triangle', 520, 0.1);
+  slide(cost);
 }
 
 function browse() {
@@ -4317,7 +4369,7 @@ function flyTaken(dt) {
       f.v.position.y += Math.sin(k * Math.PI) * 1.6;
       f.v.rotation.x = (1 - k) * k * 9;
     }
-  flying = flying.filter(f => f.t < 1 || ((f.v.rotation.x = 0), f.v.position.copy(f.to), false));
+  flying = flying.filter(f => f.t < 1 || ((f.v.rotation.x = 0), f.v.position.copy(f.to), land(f.v), false));
 }
 
 // How a game ended is seen before the words cover it: the last piece falls and the camera goes near, or those who can't
